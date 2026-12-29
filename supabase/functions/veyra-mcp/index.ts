@@ -73,8 +73,10 @@ function isoDate(value: unknown, label: string) {
   return s;
 }
 function queryPath(table: string, params: URLSearchParams) { return table + "?" + params.toString(); }
-async function countTable(table: string) {
-  const result = await dbRequest(table + "?select=id&limit=1", "HEAD");
+async function countTable(table: string, filters: Record<string,string> = {}) {
+  const p = new URLSearchParams({ select: "id", limit: "1" });
+  for (const [name, value] of Object.entries(filters)) p.set(name, value);
+  const result = await dbRequest(queryPath(table, p), "HEAD");
   return result.count;
 }
 async function latestEvent(order: "asc" | "desc") {
@@ -99,8 +101,8 @@ async function historySummary() {
   const p = new URLSearchParams({ select: "*", order: "local_date.desc", limit: "14" });
   const values = await Promise.all([
     countTable("listening_events"),
-    countTable("listening_events?source=eq.spotify_extended_history"),
-    countTable("listening_events?source=eq.spotify_recently_played"),
+    countTable("listening_events", { source: "eq.spotify_extended_history" }),
+    countTable("listening_events", { source: "eq.spotify_recently_played" }),
     latestEvent("desc"), latestEvent("asc"),
     dbRequest(queryPath("v_flowforge_daily_stats", p)),
   ]);
@@ -121,8 +123,9 @@ async function searchHistory(a: Record<string, unknown>) {
     select: "id,event_key,played_at,track_uri,track_name,artist_name,album_name,ms_played,source,platform,reason_start,reason_end,shuffle,skipped,offline,private_session",
     order: "played_at." + order, limit: String(limit), offset: String(offset),
   });
-  if (from) p.set("played_at", "gte." + from);
-  if (to) p.append("played_at", "lt." + to);
+  if (from && to) p.set("and", "(played_at.gte." + from + ",played_at.lt." + to + ")");
+  else if (from) p.set("played_at", "gte." + from);
+  else if (to) p.set("played_at", "lt." + to);
   if (track) p.set("track_name", "ilike.*" + track + "*");
   if (artist) p.set("artist_name", "ilike.*" + artist + "*");
   if (album) p.set("album_name", "ilike.*" + album + "*");
@@ -137,7 +140,7 @@ async function analytics(a: Record<string, unknown>) {
     artists: { table: "v_flowforge_artist_stats", order: "listening_minutes.desc" },
     tracks: { table: "v_flowforge_track_stats", order: "listening_minutes.desc" },
     albums: { table: "v_flowforge_album_stats", order: "listening_minutes.desc" },
-    monthly_top_artists: { table: "v_flowforge_monthly_top_artists", order: "local_month.desc,position.asc" },
+    monthly_top_artists: { table: "v_flowforge_monthly_top_artists", order: "local_month.desc,artist_rank.asc" },
   };
   const view = String(a.view ?? "daily");
   if (!views[view]) throw new Error("Unsupported analytics view.");
@@ -215,17 +218,20 @@ async function statsFmProfile(username: string) {
   const userId = apiItem?.id ?? apiItem?.userId ?? apiItem?.user_id ?? null;
   const customId = apiItem?.customId ?? apiItem?.custom_id ?? null;
   const displayName = apiItem?.displayName ?? apiItem?.display_name ?? apiItem?.name ?? null;
+  const identityMatches = Boolean(userId && String(customId ?? "").toLowerCase() === clean.toLowerCase());
   return {
     username: clean, profile_url: "https://stats.fm/" + clean, api_endpoint_tested: apiUrl,
     api_http_status: apiStatus, api_error: apiError,
     api_identity: apiItem ? { user_id: userId, custom_id: customId, display_name: displayName, is_plus: apiItem?.isPlus ?? apiItem?.is_plus ?? null } : null,
     public_page: { http_status: pageStatus, final_url: pageUrl, title, description },
-    discovered_user_id_candidates: ids, resolved: Boolean(userId || ids.length),
-    interpretation: userId
-      ? "The public API returned an internal user ID. Verify custom ID/display name before using it."
-      : ids.length
-        ? "The public page exposed a possible user ID. Verify it against the profile identity before saving."
-        : "No reliable internal user ID was resolved. Do not guess from the username; check profile privacy and use only official permitted access.",
+    discovered_user_id_candidates: ids, resolved: identityMatches,
+    interpretation: identityMatches
+      ? "The public API returned an internal user ID whose custom ID matches the requested username."
+      : userId
+        ? "The API returned an ID, but the returned custom ID does not confirm the requested username. Do not save this mapping."
+        : ids.length
+          ? "The public page exposed a candidate ID, but identity is not yet confirmed."
+          : "No reliable internal user ID was resolved. Do not guess from the username; check profile privacy and use only official permitted access.",
   };
 }
 
@@ -239,7 +245,7 @@ const toolDefs = [
   { name: "get_playlist_snapshot_items", description: "Read-only page of a saved playlist version's items in exact playlist order. Pass snapshot UUID and paginate with offset.", inputSchema: { type: "object", properties: { snapshot_id: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 100 }, offset: { type: "integer", minimum: 0, maximum: 100000 } }, required: ["snapshot_id"], additionalProperties: false } },
   { name: "get_import_status", description: "Read-only historical import batches and verified row counts/checksums.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
   { name: "get_sync_runs", description: "Read-only recent Spotify sync/backfill runs, with fetched/inserted/duplicate counts and errors.", inputSchema: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: 50 } }, additionalProperties: false } },
-  { name: "statsfm_resolve_public_profile", description: "Read-only lookup of a public stats.fm username using the documented user profile route and public profile page. Does not log in, bypass privacy or access private tokens.", inputSchema: { type: "object", properties: { username: { type: "string", description: "stats.fm username, e.g. demavid" } }, required: ["username"], additionalProperties: false } },
+  { name: "statsfm_resolve_public_profile", description: "Read-only probe of whether stats.fm's public user route accepts a username and inspect the public profile page. Does not assume the username is a user ID, log in, bypass privacy or access private tokens.", inputSchema: { type: "object", properties: { username: { type: "string", description: "stats.fm username, e.g. demavid" } }, required: ["username"], additionalProperties: false } },
 ];
 
 async function handle(body: any) {
