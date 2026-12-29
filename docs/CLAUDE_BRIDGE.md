@@ -1,6 +1,6 @@
 # Veyra Claude Bridge
 
-**Status:** Remote MCP server deployed and expanded to version 3 with 10 bounded read-only tools. The previously generated connector key was revoked because it had appeared in chat history; no active Claude connector key currently exists. The owner must create a fresh high-entropy key privately and store only its SHA-256 hash before connecting Claude.
+**Status:** Remote MCP server deployed as version 5 with 17 tools: 10 bounded read-only data tools, a system map, and six durable task-queue/checkpoint tools. The queue is live; autonomous Claude execution still requires the owner to connect a fresh key and configure a Claude Cowork scheduled task or separately authorized Anthropic API worker. The previously generated connector key was revoked because it had appeared in chat history; no active Claude connector key currently exists. The owner must create a fresh high-entropy key privately and store only its SHA-256 hash before connecting Claude.
 
 ## MCP endpoint
 
@@ -27,25 +27,39 @@ To create a new connector key, generate a high-entropy token locally (for exampl
 
 ```sql
 insert into public.veyra_mcp_api_keys (key_hash, label)
-values (encode(extensions.digest(convert_to('PASTE_PRIVATE_TOKEN_HERE', 'UTF8'), 'sha256'), 'hex'), 'Claude Web MCP v3');
+values (encode(extensions.digest(convert_to('PASTE_PRIVATE_TOKEN_HERE', 'UTF8'), 'sha256'), 'hex'), 'Claude Web MCP v5');
 ```
 
 Then paste the raw token directly into Claude's connector settings using Authorization: Bearer. Verify the connector works, and revoke any previous key rows. Never paste the token into this chat.
 
 ## Tools currently exposed
 
-- `veyra_health`: database health, event count, playlist registry/snapshot counts, oldest and newest events.
+The bridge exposes 17 tools:
+
+**Read-only project and data tools**
+- `veyra_health`: live database health and listening/playlist counts.
 - `listening_history_summary`: archive counts and recent daily aggregates.
 - `search_listening_history`: bounded search by date, track, artist, album, or source.
-- `get_analytics`: fixed allowlisted daily/monthly/artist/track/album analytics views.
+- `get_analytics`: fixed allowlisted analytics views.
 - `get_playlist_registry`: paged playlist registry.
 - `get_playlist_snapshots`: saved playlist versions and hashes.
-- `get_playlist_snapshot_items`: paged exact-order contents of a saved version.
-- `get_import_status`: historical import batches and checksums.
-- `get_sync_runs`: recent sync/backfill run outcomes.
-- `statsfm_resolve_public_profile`: read-only probe of a public stats.fm profile and whether its public user route accepts the supplied username.
+- `get_playlist_snapshot_items`: paged exact-order snapshot contents.
+- `get_import_status`: import batches and checksums.
+- `get_sync_runs`: recent sync/backfill outcomes.
+- `statsfm_resolve_public_profile`: read-only public stats.fm identity probe.
+- `veyra_project_map`: system inventory covering the repository, Supabase tables/views and health, known Make scenarios, Dropbox archive location, Floot project reference, tool inventory, and safety boundaries.
 
-No arbitrary SQL, database writes, Spotify playback controls, playlist edits, secret reads, or unrestricted database access are exposed. Authentication updates `last_used_at` for the matching connector-key row.
+**Durable autonomous-work tools**
+- `veyra_task_create`: add a work item with criteria, priority and autonomy mode.
+- `veyra_task_list`: inspect queued/running/blocked/completed work and checkpoints.
+- `veyra_task_claim_next`: atomically claim one eligible task using a lease.
+- `veyra_task_checkpoint`: persist progress and renew the lease.
+- `veyra_task_transition`: block, request approval, pause, complete or fail a task.
+- `veyra_task_events`: inspect the append-only task audit trail.
+
+The queue tables are protected by RLS. Public and authenticated roles have no table access; the bridge uses its server-side service credential. The claim function is atomic and uses row locking to prevent two workers claiming the same task. Task context rejects credential-like values. Consequential actions such as deployment, data deletion, credential management and external spending require `approval_required`; this metadata does not itself grant permission.
+
+The bridge does not expose arbitrary SQL, service credentials, Spotify playback controls, unrestricted playlist edits, or unrestricted access to GitHub/Make/Dropbox/Floot. Connect the corresponding native Claude connectors separately where available for full source and automation inspection. The project map is an index, not a substitute for those connectors.
 
 ## Known stats.fm identity
 
@@ -105,3 +119,11 @@ Veyra is a private Spotify listening-history archive and analytics project. The 
 ## Security and scope
 
 This bridge is a small, allowlisted read-only MCP surface. Extend it only with narrowly scoped tools and tests. Before adding any write capability, define the exact operation, require confirmation for consequential changes, and preserve existing access controls. Never add a generic SQL execution tool.
+
+## Autonomous execution and usage-limit recovery
+
+The durable task queue is deployed in Supabase. The bootstrap task is queued with ID `e4b98991-15c4-4298-819e-7592aa1e55bc`. Claude should use the queue tools to claim, checkpoint and complete work. If a usage limit interrupts a run, it must save a checkpoint and transition the task to `blocked_usage_limit` with a conservative retry time. A later scheduled run can claim it again after the retry time and lease expiry.
+
+See [CLAUDE_AUTONOMOUS_WORKER.md](./CLAUDE_AUTONOMOUS_WORKER.md) for the recurring Cowork task instructions and safety rules.
+
+**Important:** The queue and MCP tools are deployed, but there is not yet an active Claude connector key, a configured Anthropic API secret, or a scheduled Cowork task created in the user's Claude account. The previously exposed key remains revoked. Do not report autonomous execution as active until the owner completes the one-time Claude-side authorization and a real scheduled run is verified.
