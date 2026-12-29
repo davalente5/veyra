@@ -92,3 +92,9 @@ Veyra is a private Spotify listening-history archive and analytics dashboard. Pr
 - The large `pm/` snapshot was completed using 51 direct Spotify pages and the database chunk RPC after the one-request Make aggregator exceeded the service's request-size/processing limits. No partial snapshot was left behind.
 - Make scenario activation was restored after tests: the hourly live-capture scenario and on-demand gap-backfill scenario are active. Playlist helper scenarios are on-demand and inactive until needed.
 - Vercel Hobby is connected, but no GitHub project is linked. The GitHub repository remains documentation/schema-status focused; Floot Free currently does not provide the full code-export/Git sync needed to mirror this app to GitHub. No Vercel deployment has been claimed or created.
+
+- Captured the user's Release Radar playlist as a complete baseline: 203 items. It is now part of the 51 completed snapshots.
+- The reusable before-edit workflow was tested both with an existing completed snapshot (safe replay) and a previously unsnapshotted one-item playlist (new snapshot completed).
+- Credential check: Floot reports the server credential is connected, but the `SUPABASE_URL` value has a `lovable.dev` URL shape instead of the existing Supabase project URL. The service-role key's shape is plausible, but no real connection test should be trusted until the URL is corrected. A URL-only correction request was blocked by Floot's Free daily action cap.
+- Floot Free daily limit resets at 2026-12-30 16:00 UTC (17:00 Nigeria time). The app is still unpublished; first publish is configured as internal behind Floot sign-in.
+- GitHub repo `davalente5/veyra` is accessible with admin/push permissions and now contains the project-status and playlist-versioning documentation. It does not yet contain the Floot app source. Vercel Hobby is available but has no linked Veyra project; deployment remains pending a source-code path.
