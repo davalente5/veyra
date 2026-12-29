@@ -73,3 +73,5 @@ Veyra is a private Spotify listening-history archive and analytics dashboard. Pr
 - Verified the Veyra overview endpoint returns HTTP 200 with live Supabase data; latest typecheck clean; current automated test suite: 1 passed, 0 failed (2 hook specs excluded by default).
 - The Make live-capture scenario remains active hourly with healthy Spotify and Supabase connections. A manual run completed successfully but received no new Spotify bundles (one operation); this does not yet prove a fresh play has traversed the entire pipeline. The on-demand gap backfill also succeeded with 0 plays fetched after the latest stored recent-played cursor.
 - App remains unpublished. The first publish is configured to be internal behind Floot sign-in; do not switch to public publishing or expose Supabase credentials.
+
+- Added a database trigger for new `spotify_recently_played` inserts to maintain `flowforge_sync_state` with the last event key, last played/ingested timestamps, and cumulative captured-event count. The trigger is installed; its live write will be confirmed when Spotify supplies a new play.
