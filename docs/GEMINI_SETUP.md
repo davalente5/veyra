@@ -72,6 +72,27 @@ The Veyra MCP endpoint does not grant GitHub repository access. In Antigravity, 
 
 Official server: https://github.com/github/github-mcp-server
 
+## Connect Make safely
+
+Make provides two MCP options. Prefer a **Make MCP Toolbox**, not the unrestricted Make MCP server:
+
+- The full Make MCP server can expose scenario execution and management tools across the account.
+- A toolbox exposes only the scenarios you deliberately add, supports separate keys, and lets you mark each tool read-only or read-write.
+
+To set it up:
+
+1. In Make, open **MCP Toolboxes** and choose **Create toolbox**.
+2. Give it a Veyra-specific name, such as `Veyra Agent Tools`.
+3. Add only the on-demand scenarios you intentionally want the agent to run. Only active on-demand scenarios with declared inputs/outputs can be added.
+4. Keep the live hourly Spotify capture scenario out of the toolbox. It is a polling scenario and should continue running independently.
+5. Treat the existing Spotify Gap Backfill scenario as **read-write**, because it inserts listening events into the production archive. Do not expose it until you are comfortable authorizing the agent to run that workflow.
+6. Mark a scenario **read-only** only if it truly performs no writes. Do not mislabel a write-capable scenario.
+7. Create a dedicated toolbox API key, store it securely, and connect the toolbox to Antigravity as a remote MCP server using its generated URL and `Authorization: Bearer <toolbox-key>` header. Use Streamable HTTP/stateless transport where the client asks for a transport path.
+
+Make's toolbox scenarios have a 40-second execution limit. Do not use them for long-running backfills.
+
+Official guide: https://help.make.com/mcp-toolboxes
+
 ## Connect Supabase separately only if needed
 
 Veyra's custom MCP is the safer starting point for Veyra work. It already exposes a limited, purpose-built interface. Do not give a second agent the Supabase service-role key.
