@@ -1,6 +1,6 @@
 # Veyra Claude Bridge
 
-**Status:** Deployed as an authenticated, read-only remote MCP server. A dedicated connector key has been generated and stored only as a SHA-256 hash in the Supabase key table. The raw key is delivered separately to the owner for Claude setup.
+**Status:** Remote MCP server deployed and expanded to version 3 with 10 bounded read-only tools. The previously generated connector key was revoked because it had appeared in chat history; no active Claude connector key currently exists. The owner must create a fresh high-entropy key privately and store only its SHA-256 hash before connecting Claude.
 
 ## MCP endpoint
 
@@ -23,7 +23,7 @@ Supabase project: `vtgulubfqowbbsafpigh`
 
 The server is deployed with Supabase gateway JWT verification disabled because it implements its own bearer-token authentication. Every MCP POST request must provide a token of at least 40 characters. The server hashes the supplied token with SHA-256 and checks it against `public.veyra_mcp_api_keys`. Only the hash is stored. The table has RLS enabled and is accessed by the server using its server-side Supabase service credential. Never expose that service credential.
 
-To rotate the connector key, generate a new high-entropy token, store only its SHA-256 hash in `veyra_mcp_api_keys`, then give the new token to the owner and replace the key in Claude. Revoke the old hash row after confirming the new key works.
+To create a new connector key, generate a high-entropy token locally (for example with a password manager or a local cryptographic random generator). Keep the raw token out of ChatGPT, GitHub, and project documentation. Insert only its SHA-256 hash into `public.veyra_mcp_api_keys`; `pgcrypto` is installed in the `extensions` schema. Example SQL, replacing the placeholder locally:\n\n```sql\ninsert into public.veyra_mcp_api_keys (key_hash, label)\nvalues (encode(extensions.digest(convert_to('PASTE_PRIVATE_TOKEN_HERE', 'UTF8'), 'sha256'), 'hex'), 'Claude Web MCP v3');\n```\n\nThen paste the raw token directly into Claude's connector settings using Authorization: Bearer. Verify the connector works, and revoke any previous key rows. Never paste the token into this chat.
 
 ## Tools currently exposed
 
@@ -39,7 +39,7 @@ No arbitrary SQL, database writes, Spotify playback controls, playlist edits, se
 - User reports stats.fm Plus and lifetime Spotify history import.
 - Invite URL supplied: `https://stats.fm/invite/demavid`
 - Public profile candidate: `https://stats.fm/demavid`
-- The screenshot confirms the username but does not establish the internal API user ID or private-stream API access. Resolve and test those separately. Respect stats.fm privacy settings, authentication and terms. Never treat a public profile response as proof of access to private history.
+- The screenshot confirms the username but does not establish the internal API user ID or private-stream API access. The MCP now tests `/api/v1/users/{username}` as a candidate, but the documented route parameter is `userId`; username acceptance is not yet verified. The resolver marks an ID as resolved only when the returned custom ID matches `demavid`. Respect stats.fm privacy settings, authentication and terms. Never treat a public profile response as proof of access to private history.
 
 ## Project continuity brief for Claude
 
