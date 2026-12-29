@@ -1,39 +1,40 @@
-# Current verified status update (2026-12-29 evening)
+# Current verified status update (2026-12-29 late evening)
 
 This section supersedes older status statements below where they conflict. Older notes are retained as project history.
 
 ## Listening archive and playlist foundation
-- Historical Extended Streaming History import is complete: 263,511 archive events, from 2022-04-25 through 2026-12-27.
-- Latest observed total: 263,524 listening events, including 13 subsequent Spotify recent-played events. Re-check the live database before quoting a newer count.
-- The latest stored recent-played event is 2026-12-29 18:06:26 UTC. Hourly Make polling is active, but uninterrupted live capture is not proven.
-- Playlist registry contains 1,527 unique playlist IDs. There are 52 completed snapshots containing 5,237 items; most registered playlists do not yet have a baseline snapshot.
+- Exact live database counts: 263,524 listening events, comprising 263,511 Spotify Extended Streaming History rows and 13 Spotify Recently Played observations.
+- The imported history spans 2022-04-25 through 2026-12-27. The newest stored recent-played observation is 2026-12-29 18:06:26.801 UTC.
+- All 13 null `ms_played` values belong to recent-played observations. These are unknown durations and must not be filled using timestamp gaps.
+- Playlist registry contains 1,527 unique playlist IDs; 53 snapshots contain 5,325 snapshot items.
+- `flowforge_sync_runs` currently has zero rows. Hourly capture has succeeded in observed runs, but continuous gap-free capture and complete run logging are not yet proven.
 
-## stats.fm identity
-- User-confirmed stats.fm username: `@demavid`; display name: `Davalente`.
-- User confirms Plus and a lifetime Spotify history import.
-- Public profile URL: `https://stats.fm/demavid`.
-- The official production API documents `GET /api/v1/users/{userId}/profile` and user stream endpoints. The internal API userId has not yet been verified. Do not assume the username is the internal ID or claim private API access.
+## stats.fm comparison
+- User-confirmed stats.fm username: `@demavid`; display name: `Davalente`; public profile: `https://stats.fm/demavid`.
+- Claude's 2026-12-29 worker report says the internal stats.fm user ID was resolved and the public `/streams` route returned history from 2022-04-25. It reported 13 streams after the export boundary, matching Veyra's 13 recent-played observations. This is a useful cross-check, not proof of uninterrupted capture.
+- The reported stats.fm recent `playMs` values appear to follow timestamp gaps and must not be treated as verified Spotify playback durations or copied into Veyra's `ms_played`.
+- Reported lifetime totals differ: stats.fm 210,574 streams versus 214,270 Veyra imported events over 30 seconds. The difference remains unexplained; investigate filtering and counting definitions before treating either as incorrect.
 
-## Veyra MCP for Claude Web
-- Deployed Supabase Edge Function `veyra-mcp`, version 1, in project `vtgulubfqowbbsafpigh`.
-- MCP endpoint: `https://vtgulubfqowbbsafpigh.supabase.co/functions/v1/veyra-mcp`.
-- Health endpoint: `https://vtgulubfqowbbsafpigh.supabase.co/functions/v1/veyra-mcp/health`.
-- Streamable HTTP JSON-RPC endpoint; currently exposes read-only tools `veyra_health` and `statsfm_resolve_public_profile`.
-- Platform JWT verification is disabled for this function only because it validates a dedicated API key itself on every POST request.
-- Added `public.veyra_mcp_api_keys`, with RLS enabled and all direct grants revoked from anon/authenticated/public. The table stores only the SHA-256 digest, never the plaintext key.
-- A dedicated connector API key was generated and its digest stored. The plaintext key is not in GitHub or project docs; it must be provided to the owner for Claude's API-key connector setup.
-- Source committed at `supabase/functions/veyra-mcp/index.ts`; setup and security instructions at `docs/CLAUDE_MCP_SETUP.md`.
-- GitHub README corrected to reflect the actual completed archive import and current architecture.
-- Deployment status is ACTIVE, but an external HTTP smoke test, authenticated MCP initialize/tools-list test, and Claude Web authorization are still pending. Do not report the connector as connected until those pass.
-- If Claude's custom connector UI does not offer API-key authentication, do not disable authentication. Build an OAuth-compatible alternative.
+## Veyra MCP
+- Live Supabase Edge Function `veyra-mcp` is ACTIVE at deployed function version 6; its source reports runtime version 0.4.0.
+- Endpoint: `https://vtgulubfqowbbsafpigh.supabase.co/functions/v1/veyra-mcp`; health endpoint: `https://vtgulubfqowbbsafpigh.supabase.co/functions/v1/veyra-mcp/health`.
+- The live runtime includes read-only archive/analytics/playlist tools and bounded durable task-queue tools. It authenticates POST requests using a dedicated API key whose SHA-256 digest is stored in Supabase; the plaintext key must never be committed or logged.
+- GitHub's previous `main` source was version 0.2.0 and lagged the deployed version 0.4.0. A review branch is being prepared to reconcile the source with the live deployment. Do not deploy from an unreviewed branch.
 
-## Remaining Veyra MCP / stats.fm tasks
-1. Test the MCP health endpoint and authenticated JSON-RPC handshake from an external client.
-2. Add the connector in Claude Web using the endpoint and one-time API key; user must complete the account-side authorization.
-3. Run `veyra_health` from Claude and compare counts with Supabase.
-4. Run `statsfm_resolve_public_profile` for `demavid`, verify the profile identity and resolve the internal stats.fm userId using a documented route.
-5. Test accessible stats.fm stream endpoints and compare their coverage with Veyra's 263,511-row imported Spotify archive. Do not duplicate imported records.
-6. Add additional read-only Veyra tools only after tests and review. Keep write tools separate and explicitly authorized.
+## Spotify capture and Make usage
+- Make scenario `7632594` is active, polls Spotify Recently Played hourly, and has a 50-track trigger limit. Its current flow sends each returned track through a separate Supabase request with duplicate protection.
+- Make team usage was 363 operations consumed against the 1,000-operation Free allowance at the time of the 2026-12-29 check. Do not reduce polling to three-hour intervals without proving the 50-item window cannot overflow; that would increase the maximum unseen-play window.
+- The scenario's current trigger configuration did not expose a saved `data` cursor in the module configuration read. The internal polling cursor remains unverified.
+- No live capture scenario changes have been made. Any batching or polling adjustment requires a tested design, a backfill/reconciliation plan, and owner approval.
+- Scenario `7635142` (Spotify Gap Backfill) remains active and on demand. Its recent successful empty run does not prove that all historical gaps have been reconciled.
+
+## Remaining reliability work
+1. Verify the Make trigger cursor and the precise behaviour when more than 50 plays occur between polls.
+2. Design safe batching that preserves idempotent upserts and does not create a larger gap window.
+3. Add durable sync-run logging and cursor/gap monitoring; the current sync-run table is empty.
+4. Reconcile stats.fm and Veyra counting definitions, especially the 3,696-event difference between the reported over-30-second totals.
+5. Establish and test independent backups before relying on the archive as durable storage.
+6. Keep the Floot dashboard unpublished until source configuration, authentication, and Supabase connection details are verified.
 
 # Veyra project status
 
