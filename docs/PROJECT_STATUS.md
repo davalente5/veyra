@@ -10,15 +10,18 @@ Veyra is a private Spotify listening-history archive and analytics dashboard. Th
 - `public.listening_events` is the main event table. Row-level security is enabled; public, anonymous, and authenticated access remain restricted.
 - Supporting tables: `flowforge_sync_runs`, `flowforge_sync_state`, and `flowforge_import_batches`.
 - `pg_cron` and `pg_net` are installed.
-- No Supabase Edge Functions are deployed yet.
+- Supabase Edge Function `veyra-import-extended-history` is deployed and active (version 2, JWT verification enabled). It streams the CSV, maps the 16 prepared columns, uses idempotent `event_key` upserts, and reconciles the expected archive row count before marking the batch complete.
+- Make on-demand scenario `7637737` (`Veyra | Historical Spotify Archive Import`) was created to invoke the import function. It is currently inactive because the first invocation failed at the Dropbox download step.
 - No Supabase Auth users exist yet. Do not add broad authenticated read policies or enable public signup just to make the dashboard work.
 
 ## Historical archive
 - Extended Streaming History export: 263,511 records, dated 2022-04-25 through 2026-12-27.
-- Prepared CSV: 66,768,339 bytes; SHA-256 `b2b5f3709d7dc0228e5fe2bc5c7554115e15e29b4864d49829e393077d0d5be0`.
-- Three copies were attached to the 2026-12-29 conversation. All three mounted copies have the same SHA-256 and contain 263,511 rows with the expected 16-column schema. Use one canonical copy only.
+- Canonical Dropbox file verified at `/Veyra/flowforge_historical_import.csv` (66,768,339 bytes).
+- Dropbox content hash exactly matches all three attached local copies; the expected SHA-256 is `b2b5f3709d7dc0228e5fe2bc5c7554115e29b4864d49829e393077d0d5be0`.
+- The CSV has 263,511 data rows and the expected 16-column schema. It omits `raw_event`, which correctly uses the database default `{}`.
 - Import batch `4dade323-3fe0-432e-92c6-fa186b5bee0a` remains `pending`: 263,511 expected, 0 imported. Historical import is not complete.
-- The Dropbox upload connector requires a ChatGPT-injected file parameter. The Code Mode invocation path cannot inject that parameter, and no supported Dropbox binary-upload or Supabase bulk-upload action is available in the connected tool set. Do not fabricate a file URL or pass a hand-built file parameter.
+- The first automated import attempt reached the Supabase Edge Function, but Dropbox returned HTTP 403 to the function's server-side download request. No archive rows were inserted; the database still has only the 12 existing recent-played rows.
+- Make Free allows only a limited number of active scenarios. The gap-backfill scenario was temporarily deactivated to test the importer, then reactivated. Live capture and gap backfill are now active; the importer scenario is inactive.
 - Import identity strategy preserves every archive row with a unique `event_key`; `dedupe_key` is set only for the first timestamp/content-URI occurrence. 602 ambiguous collision/missing-URI rows retain a null dedupe key.
 
 ## Spotify capture
@@ -30,11 +33,11 @@ Veyra is a private Spotify listening-history archive and analytics dashboard. Th
 - A successful Make run alone is not proof of a database insert. The last inspected live run executed only the Spotify trigger; a controlled insert test remains outstanding.
 
 ## Remaining work
-1. Transfer the prepared CSV into an ingestion path that can reach Supabase, then import and reconcile all 263,511 rows.
+1. Resolve the Dropbox server-side download 403, then run and reconcile the 263,511-row archive import.
 2. Create a secure owner authentication path without exposing service-role credentials or opening the private database to all signed-in users.
 3. Verify live Spotify capture inserts rows and handles duplicate delivery correctly.
 4. Add durable sync cursor/run logging and monitor failures within free-plan limits.
-5. Build the private dashboard and analytics on the existing Supabase project.
+5. Build the private dashboard with streams and minutes (not hours), on the existing Supabase project.
 6. Configure one free hosting target and verify deployment.
 7. Add backup and restore procedures.
 
