@@ -1,3 +1,40 @@
+# Current verified status update (2026-12-29 evening)
+
+This section supersedes older status statements below where they conflict. Older notes are retained as project history.
+
+## Listening archive and playlist foundation
+- Historical Extended Streaming History import is complete: 263,511 archive events, from 2022-04-25 through 2026-12-27.
+- Latest observed total: 263,524 listening events, including 13 subsequent Spotify recent-played events. Re-check the live database before quoting a newer count.
+- The latest stored recent-played event is 2026-12-29 18:06:26 UTC. Hourly Make polling is active, but uninterrupted live capture is not proven.
+- Playlist registry contains 1,527 unique playlist IDs. There are 52 completed snapshots containing 5,237 items; most registered playlists do not yet have a baseline snapshot.
+
+## stats.fm identity
+- User-confirmed stats.fm username: `@demavid`; display name: `Davalente`.
+- User confirms Plus and a lifetime Spotify history import.
+- Public profile URL: `https://stats.fm/demavid`.
+- The official production API documents `GET /api/v1/users/{userId}/profile` and user stream endpoints. The internal API userId has not yet been verified. Do not assume the username is the internal ID or claim private API access.
+
+## Veyra MCP for Claude Web
+- Deployed Supabase Edge Function `veyra-mcp`, version 1, in project `vtgulubfqowbbsafpigh`.
+- MCP endpoint: `https://vtgulubfqowbbsafpigh.supabase.co/functions/v1/veyra-mcp`.
+- Health endpoint: `https://vtgulubfqowbbsafpigh.supabase.co/functions/v1/veyra-mcp/health`.
+- Streamable HTTP JSON-RPC endpoint; currently exposes read-only tools `veyra_health` and `statsfm_resolve_public_profile`.
+- Platform JWT verification is disabled for this function only because it validates a dedicated API key itself on every POST request.
+- Added `public.veyra_mcp_api_keys`, with RLS enabled and all direct grants revoked from anon/authenticated/public. The table stores only the SHA-256 digest, never the plaintext key.
+- A dedicated connector API key was generated and its digest stored. The plaintext key is not in GitHub or project docs; it must be provided to the owner for Claude's API-key connector setup.
+- Source committed at `supabase/functions/veyra-mcp/index.ts`; setup and security instructions at `docs/CLAUDE_MCP_SETUP.md`.
+- GitHub README corrected to reflect the actual completed archive import and current architecture.
+- Deployment status is ACTIVE, but an external HTTP smoke test, authenticated MCP initialize/tools-list test, and Claude Web authorization are still pending. Do not report the connector as connected until those pass.
+- If Claude's custom connector UI does not offer API-key authentication, do not disable authentication. Build an OAuth-compatible alternative.
+
+## Remaining Veyra MCP / stats.fm tasks
+1. Test the MCP health endpoint and authenticated JSON-RPC handshake from an external client.
+2. Add the connector in Claude Web using the endpoint and one-time API key; user must complete the account-side authorization.
+3. Run `veyra_health` from Claude and compare counts with Supabase.
+4. Run `statsfm_resolve_public_profile` for `demavid`, verify the profile identity and resolve the internal stats.fm userId using a documented route.
+5. Test accessible stats.fm stream endpoints and compare their coverage with Veyra's 263,511-row imported Spotify archive. Do not duplicate imported records.
+6. Add additional read-only Veyra tools only after tests and review. Keep write tools separate and explicitly authorized.
+
 # Veyra project status
 
 Last checked: 2026-12-29
