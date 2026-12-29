@@ -1,37 +1,293 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-const cors = {"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization,content-type,x-api-key,mcp-session-id,mcp-protocol-version","Access-Control-Allow-Methods":"POST,GET,OPTIONS","Content-Type":"application/json; charset=utf-8"};
-function json(data:unknown,status=200,extra:Record<string,string>={}){return new Response(JSON.stringify(data),{status,headers:{...cors,...extra}})}
-function rpc(id:unknown,result:unknown){return {jsonrpc:"2.0",id,result}}
-function rpcError(id:unknown,code:number,message:string){return {jsonrpc:"2.0",id,error:{code,message}}}
-async function sha256(v:string){const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(v));return Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,"0")).join("")}
-async function authenticate(req:Request){
- const url=Deno.env.get("SUPABASE_URL"), key=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"); if(!url||!key)throw new Error("Server configuration incomplete.");
- const h=req.headers.get("authorization")??"", token=h.toLowerCase().startsWith("bearer ")?h.slice(7).trim():(req.headers.get("x-api-key")??"").trim();
- if(!token||token.length<40)return false; const hash=await sha256(token);
- const r=await fetch(`${url}/rest/v1/veyra_mcp_api_keys?key_hash=eq.${encodeURIComponent(hash)}&revoked_at=is.null&select=id&limit=1`,{headers:{apikey:key,authorization:`Bearer ${key}`}});
- if(!r.ok)throw new Error("Credential verification failed."); const rows=await r.json(); if(!Array.isArray(rows)||rows.length!==1)return false;
- await fetch(`${url}/rest/v1/veyra_mcp_api_keys?id=eq.${encodeURIComponent(rows[0].id)}`,{method:"PATCH",headers:{apikey:key,authorization:`Bearer ${key}`,"Content-Type":"application/json",Prefer:"return=minimal"},body:JSON.stringify({last_used_at:new Date().toISOString()})}); return true;
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization,content-type,x-api-key,mcp-session-id,mcp-protocol-version",
+  "Access-Control-Allow-Methods": "POST,GET,OPTIONS",
+  "Content-Type": "application/json; charset=utf-8",
+};
+function json(data: unknown, status = 200, extra: Record<string,string> = {}) {
+  return new Response(JSON.stringify(data), { status, headers: { ...cors, ...extra } });
 }
-async function count(table:string){const u=Deno.env.get("SUPABASE_URL")!,k=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;const r=await fetch(`${u}/rest/v1/${table}?select=id`,{method:"HEAD",headers:{apikey:k,authorization:`Bearer ${k}`,Prefer:"count=exact",Range:"0-0"}});if(!r.ok)return {error:`HTTP ${r.status}`};const v=(r.headers.get("content-range")??"").split("/")[1];return {count:v&&v!=="*"?Number(v):null}}
-async function veyraHealth(){
- const u=Deno.env.get("SUPABASE_URL")!,k=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
- const [events,registry,snapshots,latest]=await Promise.all([count("listening_events"),count("veyra_playlist_registry"),count("veyra_playlist_snapshots"),fetch(`${u}/rest/v1/listening_events?select=played_at,track_name,artist_name&order=played_at.desc&limit=1`,{headers:{apikey:k,authorization:`Bearer ${k}`}}).then(async r=>r.ok?(await r.json())[0]??null:{error:`HTTP ${r.status}`})]);
- return {service:"Veyra",database:"connected",counts:{listening_events:events,playlist_registry:registry,playlist_snapshots:snapshots},latest_listening_event:latest,note:"Live database counts. A playback observation is not automatically a confirmed completed stream."};
+function rpc(id: unknown, result: unknown) { return { jsonrpc: "2.0", id, result }; }
+function rpcError(id: unknown, code: number, message: string) { return { jsonrpc: "2.0", id, error: { code, message } }; }
+function config() {
+  const url = Deno.env.get("SUPABASE_URL");
+  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !key) throw new Error("Server configuration incomplete.");
+  return { url: url.replace(/\/$/, ""), key };
 }
-async function statsFmProfile(username:string){
- const clean=username.replace(/^@/,"").trim();if(!/^[a-zA-Z0-9_.-]{1,64}$/.test(clean))throw new Error("Provide a valid stats.fm username.");
- const api="https://prod-api-k8s.stats.fm";const candidate=await fetch(`${api}/api/v1/users/${encodeURIComponent(clean)}/profile`,{headers:{Accept:"application/json","User-Agent":"Veyra-MCP/0.1"}});
- let apiResult:unknown=null;if(candidate.ok){const ct=candidate.headers.get("content-type")??"";apiResult=ct.includes("json")?await candidate.json():await candidate.text()}else apiResult={http_status:candidate.status,status_text:candidate.statusText};
- const page=await fetch(`https://stats.fm/${encodeURIComponent(clean)}`,{headers:{Accept:"text/html","User-Agent":"Mozilla/5.0 Veyra-MCP/0.1"},redirect:"follow"});const html=await page.text();
- const title=html.match(/<title[^>]*>(.*?)<\/title>/is)?.[1]?.replace(/\s+/g," ").trim()??null;
- const desc=html.match(/<meta[^>]+(?:name|property)=["'](?:description|og:description)["'][^>]+content=["']([^"']*)["']/i)?.[1]??null;
- const canonical=html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']/i)?.[1]??page.url;
- const ids=[...html.matchAll(/(?:userId|user_id|userID|profileId)["']?\s*[:=]\s*["']?([a-f0-9-]{8,})/gi)].map(m=>m[1]);
- return {username:clean,profile_url:`https://stats.fm/${clean}`,page:{http_status:page.status,final_url:canonical,title,description:desc},api_profile_candidate:{endpoint:`${api}/api/v1/users/{userId}/profile`,http_status:candidate.status,data:apiResult},discovered_user_id_candidates:[...new Set(ids)].slice(0,5),interpretation:candidate.ok||ids.length?"A profile/API identifier may have been resolved. Verify identity fields before saving the mapping.":"Username is known, but the documented endpoint expects an internal userId. The page did not expose a reliable ID. Do not guess; investigate an official resolution path."};
+async function sha256(value: string) {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(bytes), x => x.toString(16).padStart(2, "0")).join("");
 }
-const toolDefs=[
-{name:"veyra_health",description:"Read-only live health check of the existing Veyra Supabase database, event count, playlist registry, snapshot count, and latest stored listening event.",inputSchema:{type:"object",properties:{},additionalProperties:false}},
-{name:"statsfm_resolve_public_profile",description:"Read-only investigation of a public stats.fm username. Checks the public profile page and a documented production profile endpoint candidate. Never logs in or accesses private tokens.",inputSchema:{type:"object",properties:{username:{type:"string",description:"stats.fm username, e.g. demavid"}},required:["username"],additionalProperties:false}}
+async function authenticate(req: Request) {
+  const c = config();
+  const header = req.headers.get("authorization") ?? "";
+  const token = header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : (req.headers.get("x-api-key") ?? "").trim();
+  if (!token || token.length < 40) return false;
+  const hash = await sha256(token);
+  const lookup = await fetch(c.url + "/rest/v1/veyra_mcp_api_keys?key_hash=eq." + encodeURIComponent(hash) + "&revoked_at=is.null&select=id&limit=1", {
+    headers: { apikey: c.key, authorization: "Bearer " + c.key },
+  });
+  if (!lookup.ok) throw new Error("Credential verification failed.");
+  const rows = await lookup.json();
+  if (!Array.isArray(rows) || rows.length !== 1) return false;
+  await fetch(c.url + "/rest/v1/veyra_mcp_api_keys?id=eq." + encodeURIComponent(rows[0].id), {
+    method: "PATCH",
+    headers: { apikey: c.key, authorization: "Bearer " + c.key, "Content-Type": "application/json", Prefer: "return=minimal" },
+    body: JSON.stringify({ last_used_at: new Date().toISOString() }),
+  });
+  return true;
+}
+async function dbRequest(path: string, method = "GET") {
+  const c = config();
+  const response = await fetch(c.url + "/rest/v1/" + path, {
+    method,
+    headers: { apikey: c.key, authorization: "Bearer " + c.key, Accept: "application/json", Prefer: "count=exact" },
+  });
+  if (!response.ok) throw new Error("Database request failed (" + response.status + "): " + (await response.text()).slice(0, 400));
+  if (method === "HEAD" || response.status === 204) {
+    const value = response.headers.get("content-range");
+    const total = value ? value.split("/").pop() : null;
+    return { count: total && total !== "*" ? Number(total) : null };
+  }
+  return await response.json();
+}
+function boundedInt(value: unknown, fallback: number, min: number, max: number) {
+  const n = Number(value ?? fallback);
+  if (!Number.isInteger(n) || n < min || n > max) throw new Error("Value must be an integer from " + min + " to " + max + ".");
+  return n;
+}
+function safeTerm(value: unknown, label: string) {
+  const term = String(value ?? "").trim();
+  if (!term) return "";
+  if (term.length > 100 || !/^[\p{L}\p{N} _'’.-]+$/u.test(term)) throw new Error(label + " contains unsupported characters or is too long.");
+  return term;
+}
+function isoDate(value: unknown, label: string) {
+  if (value === undefined || value === null || value === "") return "";
+  const s = String(value);
+  if (!/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2}))?$/.test(s) || Number.isNaN(Date.parse(s))) {
+    throw new Error(label + " must be an ISO date or timestamp.");
+  }
+  return s;
+}
+function queryPath(table: string, params: URLSearchParams) { return table + "?" + params.toString(); }
+async function countTable(table: string) {
+  const result = await dbRequest(table + "?select=id&limit=1", "HEAD");
+  return result.count;
+}
+async function latestEvent(order: "asc" | "desc") {
+  const p = new URLSearchParams({ select: "played_at,track_uri,track_name,artist_name,album_name,ms_played,source", order: "played_at." + order, limit: "1" });
+  const rows = await dbRequest(queryPath("listening_events", p));
+  return rows[0] ?? null;
+}
+async function veyraHealth() {
+  const values = await Promise.all([
+    countTable("listening_events"), countTable("veyra_playlist_registry"),
+    countTable("veyra_playlist_snapshots"), countTable("veyra_playlist_snapshot_items"),
+    latestEvent("desc"), latestEvent("asc"),
+  ]);
+  return {
+    service: "Veyra", database: "connected",
+    counts: { listening_events: values[0], playlist_registry: values[1], playlist_snapshots: values[2], playlist_snapshot_items: values[3] },
+    newest_listening_event: values[4], oldest_listening_event: values[5],
+    note: "Live database counts. Playback observations are not automatically confirmed completed streams.",
+  };
+}
+async function historySummary() {
+  const p = new URLSearchParams({ select: "*", order: "local_date.desc", limit: "14" });
+  const values = await Promise.all([
+    countTable("listening_events"),
+    countTable("listening_events?source=eq.spotify_extended_history"),
+    countTable("listening_events?source=eq.spotify_recently_played"),
+    latestEvent("desc"), latestEvent("asc"),
+    dbRequest(queryPath("v_flowforge_daily_stats", p)),
+  ]);
+  return {
+    total_events: values[0], extended_history_events: values[1], recently_played_events: values[2],
+    newest_event: values[3], oldest_event: values[4], latest_14_local_days: values[5],
+    duration_note: "Null ms_played values remain unknown. Do not infer or manufacture listening durations.",
+  };
+}
+async function searchHistory(a: Record<string, unknown>) {
+  const limit = boundedInt(a.limit, 50, 1, 100), offset = boundedInt(a.offset, 0, 0, 100000);
+  const from = isoDate(a.from, "from"), to = isoDate(a.to, "to");
+  const track = safeTerm(a.track, "track"), artist = safeTerm(a.artist, "artist"), album = safeTerm(a.album, "album");
+  const source = String(a.source ?? ""), order = a.order === "asc" ? "asc" : "desc";
+  if (source && !["spotify_extended_history", "spotify_recently_played", "manual_import", "other"].includes(source)) throw new Error("Unsupported source filter.");
+  if (from && to && Date.parse(from) >= Date.parse(to)) throw new Error("from must be earlier than to.");
+  const p = new URLSearchParams({
+    select: "id,event_key,played_at,track_uri,track_name,artist_name,album_name,ms_played,source,platform,reason_start,reason_end,shuffle,skipped,offline,private_session",
+    order: "played_at." + order, limit: String(limit), offset: String(offset),
+  });
+  if (from) p.set("played_at", "gte." + from);
+  if (to) p.append("played_at", "lt." + to);
+  if (track) p.set("track_name", "ilike.*" + track + "*");
+  if (artist) p.set("artist_name", "ilike.*" + artist + "*");
+  if (album) p.set("album_name", "ilike.*" + album + "*");
+  if (source) p.set("source", "eq." + source);
+  const rows = await dbRequest(queryPath("listening_events", p));
+  return { rows, limit, offset, returned: rows.length, note: "Null ms_played is unknown, not zero." };
+}
+async function analytics(a: Record<string, unknown>) {
+  const views: Record<string, { table: string, order: string }> = {
+    daily: { table: "v_flowforge_daily_stats", order: "local_date.desc" },
+    monthly: { table: "v_flowforge_monthly_stats", order: "local_month.desc" },
+    artists: { table: "v_flowforge_artist_stats", order: "listening_minutes.desc" },
+    tracks: { table: "v_flowforge_track_stats", order: "listening_minutes.desc" },
+    albums: { table: "v_flowforge_album_stats", order: "listening_minutes.desc" },
+    monthly_top_artists: { table: "v_flowforge_monthly_top_artists", order: "local_month.desc,position.asc" },
+  };
+  const view = String(a.view ?? "daily");
+  if (!views[view]) throw new Error("Unsupported analytics view.");
+  const limit = boundedInt(a.limit, 50, 1, 100), offset = boundedInt(a.offset, 0, 0, 100000);
+  const p = new URLSearchParams({ select: "*", order: views[view].order, limit: String(limit), offset: String(offset) });
+  return { view, rows: await dbRequest(queryPath(views[view].table, p)), limit, offset };
+}
+async function playlistRegistry(a: Record<string, unknown>) {
+  const limit = boundedInt(a.limit, 50, 1, 100), offset = boundedInt(a.offset, 0, 0, 100000), name = safeTerm(a.name, "name");
+  const p = new URLSearchParams({
+    select: "playlist_uri,playlist_id,playlist_name,description,spotify_snapshot_id,track_count,owner_name,is_public,collaborative,spotify_url,image_url,last_seen_at,metadata",
+    order: "last_seen_at.desc", limit: String(limit), offset: String(offset),
+  });
+  if (name) p.set("playlist_name", "ilike.*" + name + "*");
+  return { playlists: await dbRequest(queryPath("veyra_playlist_registry", p)), limit, offset };
+}
+async function playlistSnapshots(a: Record<string, unknown>) {
+  const limit = boundedInt(a.limit, 50, 1, 100), offset = boundedInt(a.offset, 0, 0, 100000), uri = String(a.playlist_uri ?? "").trim();
+  if (uri && (!uri.startsWith("spotify:playlist:") || uri.length > 200)) throw new Error("playlist_uri must be a Spotify playlist URI.");
+  const p = new URLSearchParams({
+    select: "id,playlist_uri,playlist_name,spotify_snapshot_id,captured_at,item_count,content_hash,status,declared_item_count,metadata",
+    order: "captured_at.desc", limit: String(limit), offset: String(offset),
+  });
+  if (uri) p.set("playlist_uri", "eq." + uri);
+  return { snapshots: await dbRequest(queryPath("veyra_playlist_snapshots", p)), limit, offset };
+}
+async function playlistSnapshotItems(a: Record<string, unknown>) {
+  const id = String(a.snapshot_id ?? "").trim();
+  if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error("snapshot_id must be a UUID.");
+  const limit = boundedInt(a.limit, 60, 1, 100), offset = boundedInt(a.offset, 0, 0, 100000);
+  const p = new URLSearchParams({
+    select: "snapshot_id,position,item_uri,item_name,artist_name,album_name,duration_ms,added_at,item_type,is_local,raw_item",
+    snapshot_id: "eq." + id, order: "position.asc", limit: String(limit), offset: String(offset),
+  });
+  return { items: await dbRequest(queryPath("veyra_playlist_snapshot_items", p)), limit, offset };
+}
+async function importStatus() {
+  const p = new URLSearchParams({ select: "id,filename,source,status,row_count,imported_count,duplicate_count,started_at,finished_at,file_checksum,notes", order: "started_at.desc", limit: "20" });
+  return { imports: await dbRequest(queryPath("flowforge_import_batches", p)) };
+}
+async function syncRuns(a: Record<string, unknown>) {
+  const limit = boundedInt(a.limit, 20, 1, 50);
+  const p = new URLSearchParams({
+    select: "id,source,status,started_at,finished_at,fetched_count,inserted_count,duplicate_count,oldest_played_at,newest_played_at,error_message,metadata",
+    order: "started_at.desc", limit: String(limit),
+  });
+  return { runs: await dbRequest(queryPath("flowforge_sync_runs", p)) };
+}
+async function statsFmProfile(username: string) {
+  const clean = username.replace(/^@/, "").trim();
+  if (!/^[a-zA-Z0-9_.-]{1,64}$/.test(clean)) throw new Error("Provide a valid stats.fm username.");
+  const apiUrl = "https://prod-api-k8s.stats.fm/api/v1/users/" + encodeURIComponent(clean);
+  let apiStatus = 0, apiItem: any = null, apiError: string | null = null;
+  try {
+    const response = await fetch(apiUrl, { headers: { Accept: "application/json", "User-Agent": "Veyra-MCP/0.2" } });
+    apiStatus = response.status;
+    if (response.ok) {
+      const payload = await response.json();
+      apiItem = payload?.item ?? payload?.user ?? payload ?? null;
+    } else apiError = "HTTP " + response.status;
+  } catch (error) {
+    apiError = error instanceof Error ? error.message : "Public API request failed.";
+  }
+  let pageStatus = 0, pageUrl = "https://stats.fm/" + encodeURIComponent(clean);
+  let title: string | null = null, description: string | null = null, ids: string[] = [];
+  try {
+    const page = await fetch(pageUrl, { headers: { Accept: "text/html", "User-Agent": "Mozilla/5.0 Veyra-MCP/0.2" }, redirect: "follow" });
+    pageStatus = page.status;
+    const html = await page.text();
+    pageUrl = page.url || pageUrl;
+    title = html.match(/<title[^>]*>(.*?)<\/title>/is)?.[1]?.replace(/\s+/g, " ").trim() ?? null;
+    description = html.match(/<meta[^>]+(?:name|property)=["'](?:description|og:description)["'][^>]+content=["']([^"']*)["']/i)?.[1] ?? null;
+    ids = [...new Set([...html.matchAll(/(?:userId|user_id|userID|profileId)["']?\s*[:=]\s*["']?([a-f0-9-]{8,})/gi)].map(m => m[1]))].slice(0, 5);
+  } catch { /* API result can still be used if HTML is unavailable. */ }
+  const userId = apiItem?.id ?? apiItem?.userId ?? apiItem?.user_id ?? null;
+  const customId = apiItem?.customId ?? apiItem?.custom_id ?? null;
+  const displayName = apiItem?.displayName ?? apiItem?.display_name ?? apiItem?.name ?? null;
+  return {
+    username: clean, profile_url: "https://stats.fm/" + clean, api_endpoint_tested: apiUrl,
+    api_http_status: apiStatus, api_error: apiError,
+    api_identity: apiItem ? { user_id: userId, custom_id: customId, display_name: displayName, is_plus: apiItem?.isPlus ?? apiItem?.is_plus ?? null } : null,
+    public_page: { http_status: pageStatus, final_url: pageUrl, title, description },
+    discovered_user_id_candidates: ids, resolved: Boolean(userId || ids.length),
+    interpretation: userId
+      ? "The public API returned an internal user ID. Verify custom ID/display name before using it."
+      : ids.length
+        ? "The public page exposed a possible user ID. Verify it against the profile identity before saving."
+        : "No reliable internal user ID was resolved. Do not guess from the username; check profile privacy and use only official permitted access.",
+  };
+}
+
+const toolDefs = [
+  { name: "veyra_health", description: "Read-only live health check of database connection, event count, playlist registry and snapshot counts, and oldest/newest events.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
+  { name: "listening_history_summary", description: "Read-only archive summary with total events, imported archive/recent-played counts, newest/oldest events and latest 14 daily aggregates.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
+  { name: "search_listening_history", description: "Search stored listening events by date range, track, artist, album or source. Up to 100 rows per page. Null ms_played is unknown, never infer duration.", inputSchema: { type: "object", properties: { from: { type: "string" }, to: { type: "string" }, track: { type: "string" }, artist: { type: "string" }, album: { type: "string" }, source: { type: "string", enum: ["spotify_extended_history", "spotify_recently_played", "manual_import", "other"] }, order: { type: "string", enum: ["asc", "desc"] }, limit: { type: "integer", minimum: 1, maximum: 100 }, offset: { type: "integer", minimum: 0, maximum: 100000 } }, additionalProperties: false } },
+  { name: "get_analytics", description: "Read-only Veyra analytics from fixed views: daily, monthly, artists, tracks, albums or monthly_top_artists. Up to 100 rows per page.", inputSchema: { type: "object", properties: { view: { type: "string", enum: ["daily", "monthly", "artists", "tracks", "albums", "monthly_top_artists"] }, limit: { type: "integer", minimum: 1, maximum: 100 }, offset: { type: "integer", minimum: 0, maximum: 100000 } }, additionalProperties: false } },
+  { name: "get_playlist_registry", description: "Read-only list of registered Spotify playlists and metadata. Up to 100 per page.", inputSchema: { type: "object", properties: { name: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 100 }, offset: { type: "integer", minimum: 0, maximum: 100000 } }, additionalProperties: false } },
+  { name: "get_playlist_snapshots", description: "Read-only list of saved playlist versions, optionally filtered by Spotify playlist URI. Includes timestamps, counts and hashes.", inputSchema: { type: "object", properties: { playlist_uri: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 100 }, offset: { type: "integer", minimum: 0, maximum: 100000 } }, additionalProperties: false } },
+  { name: "get_playlist_snapshot_items", description: "Read-only page of a saved playlist version's items in exact playlist order. Pass snapshot UUID and paginate with offset.", inputSchema: { type: "object", properties: { snapshot_id: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 100 }, offset: { type: "integer", minimum: 0, maximum: 100000 } }, required: ["snapshot_id"], additionalProperties: false } },
+  { name: "get_import_status", description: "Read-only historical import batches and verified row counts/checksums.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
+  { name: "get_sync_runs", description: "Read-only recent Spotify sync/backfill runs, with fetched/inserted/duplicate counts and errors.", inputSchema: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: 50 } }, additionalProperties: false } },
+  { name: "statsfm_resolve_public_profile", description: "Read-only lookup of a public stats.fm username using the documented user profile route and public profile page. Does not log in, bypass privacy or access private tokens.", inputSchema: { type: "object", properties: { username: { type: "string", description: "stats.fm username, e.g. demavid" } }, required: ["username"], additionalProperties: false } },
 ];
-async function handle(b:any){const id=b?.id??null,m=b?.method;if(m==="initialize")return rpc(id,{protocolVersion:b?.params?.protocolVersion??"2025-03-26",capabilities:{tools:{}},serverInfo:{name:"veyra-mcp",version:"0.1.0"}});if(m==="notifications/initialized"||m==="notifications/cancelled"||(typeof m==="string"&&m.startsWith("notifications/")))return null;if(m==="ping")return rpc(id,{});if(m==="tools/list")return rpc(id,{tools:toolDefs});if(m==="tools/call"){const n=b?.params?.name,a=b?.params?.arguments??{};let data:unknown;if(n==="veyra_health")data=await veyraHealth();else if(n==="statsfm_resolve_public_profile")data=await statsFmProfile(String(a.username??""));else return rpcError(id,-32602,"Unknown tool.");return rpc(id,{content:[{type:"text",text:JSON.stringify(data)}],structuredContent:data})}return rpcError(id,-32601,"Method not found.")}
-Deno.serve(async(req:Request)=>{if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});if(req.method==="GET"&&new URL(req.url).pathname.endsWith("/health"))return json({service:"veyra-mcp",status:"online",authentication:"required",transport:"streamable-http"});if(req.method!=="POST")return json({error:"Use POST /mcp."},405);let b:any;try{b=await req.json()}catch{return json({error:"Invalid JSON body."},400)}try{if(!(await authenticate(req)))return json({error:"Unauthorized."},401,{"WWW-Authenticate":"Bearer"});const out=await handle(b);if(out===null)return new Response(null,{status:202,headers:cors});return json(out,200,{"MCP-Protocol-Version":"2025-03-26"})}catch(e){const msg=e instanceof Error?e.message:"Internal server error.";return json(b?.id===undefined?{error:msg}:rpcError(b.id,-32603,msg),500)}});
+
+async function handle(body: any) {
+  const id = body?.id ?? null, method = body?.method;
+  if (method === "initialize") return rpc(id, {
+    protocolVersion: body?.params?.protocolVersion ?? "2025-03-26",
+    capabilities: { tools: {} }, serverInfo: { name: "veyra-mcp", version: "0.2.0" },
+    instructions: "Veyra is the user's private Spotify listening-history archive. All data tools are read-only except authentication bookkeeping. Use the allowlisted history, analytics and playlist snapshot tools. Never infer missing listening durations, never treat playback observations as completed streams, and never expose credentials. Do not attempt arbitrary SQL or destructive changes.",
+  });
+  if (typeof method === "string" && method.startsWith("notifications/")) return null;
+  if (method === "ping") return rpc(id, {});
+  if (method === "tools/list") return rpc(id, { tools: toolDefs });
+  if (method === "tools/call") {
+    const name = body?.params?.name, args = body?.params?.arguments ?? {};
+    let data: unknown;
+    if (name === "veyra_health") data = await veyraHealth();
+    else if (name === "listening_history_summary") data = await historySummary();
+    else if (name === "search_listening_history") data = await searchHistory(args);
+    else if (name === "get_analytics") data = await analytics(args);
+    else if (name === "get_playlist_registry") data = await playlistRegistry(args);
+    else if (name === "get_playlist_snapshots") data = await playlistSnapshots(args);
+    else if (name === "get_playlist_snapshot_items") data = await playlistSnapshotItems(args);
+    else if (name === "get_import_status") data = await importStatus();
+    else if (name === "get_sync_runs") data = await syncRuns(args);
+    else if (name === "statsfm_resolve_public_profile") data = await statsFmProfile(String(args.username ?? ""));
+    else return rpcError(id, -32602, "Unknown tool.");
+    return rpc(id, { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data });
+  }
+  return rpcError(id, -32601, "Method not found.");
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+  const path = new URL(req.url).pathname;
+  if (req.method === "GET" && path.endsWith("/health")) return json({
+    service: "veyra-mcp", status: "online", authentication: "required for MCP requests",
+    transport: "streamable-http", version: "0.2.0", tool_count: toolDefs.length,
+  });
+  if (req.method !== "POST") return json({ error: "Use POST for MCP requests." }, 405);
+  let body: any;
+  try { body = await req.json(); } catch { return json({ error: "Invalid JSON body." }, 400); }
+  try {
+    if (!(await authenticate(req))) return json({ error: "Unauthorized." }, 401, { "WWW-Authenticate": "Bearer" });
+    const output = await handle(body);
+    if (output === null) return new Response(null, { status: 202, headers: cors });
+    return json(output, 200, { "MCP-Protocol-Version": "2025-03-26" });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Internal server error.";
+    return json(body?.id === undefined ? { error: message } : rpcError(body.id, -32603, message), 500);
+  }
+});
