@@ -17,7 +17,7 @@ Veyra is a private Spotify listening-history archive and analytics dashboard. Pr
 
 ## Historical archive
 - Extended Streaming History export: 263,511 records, dated 2022-04-25 through 2026-12-27.
-- Canonical Dropbox file verified at `/Veyra/flowforge_historical_import.csv` (66,768,339 bytes). Dropbox content hash matches the prepared local CSV; SHA-256 `b2b5f3709d7dc0228e5fe2bc5c7554115e29b4864d49829e393077d0d5be0`.
+- Canonical Dropbox file verified at `/Veyra/flowforge_historical_import.csv` (66,768,339 bytes). Dropbox content hash matches the prepared local CSV; SHA-256 `b2b5f3709d7dc0228e5fe2bc5c7554115e15e29b4864d49829e393077d0d5be0`.
 - CSV has 263,511 data rows and the expected 16-column schema. `raw_event` uses the database default `{}`.
 - Import batch `4dade323-3fe0-432e-92c6-fa186b5bee0a` is `pending`: 263,511 expected, 0 imported. The 503 occurred before any archive rows were inserted; database count remains 12 total, 0 archive rows.
 - Direct 66.8 MB request to the Supabase Edge Function is not viable. Next ingestion design must use chunked transfer or a trusted server-side Dropbox API fetch; do not retry the same full-size multipart request.
@@ -60,3 +60,16 @@ Veyra is a private Spotify listening-history archive and analytics dashboard. Pr
 - Added `papaparse` and its type definitions; latest Floot typecheck is clean. Preview was checked at a 370px mobile viewport; the app renders and reports the missing server credential clearly.
 - Floot project typecheck is clean. Dashboard data connection and end-to-end import remain pending until the secure Supabase credential is connected and a real data request is verified.
 - Vercel deployment is not yet configured; do not publish the preview as production or claim the dashboard is live until access control and real-data tests pass.
+
+
+## Historical archive import completed (2026-12-29)
+- Downloaded the exact Dropbox source `/Veyra/flowforge_historical_import.csv` and verified 66,768,339 bytes and SHA-256 `b2b5f3709d7dc0228e5fe2bc5c7554115e15e29b4864d49829e393077d0d5be0` before ingestion.
+- Imported all 263,511 archive records into the existing Supabase `listening_events` table using 107 resumable, idempotent chunks. Every chunk has a durable checkpoint and content hash.
+- Final batch status: `completed`; imported_count 263,511; duplicate_count 0. Chunk accounting: 263,511 rows processed, 263,511 inserted, chunk indexes 0–106.
+- Database verification: 263,511 distinct archive event keys, 0 missing timestamps, 0 unknown archive durations, 1 missing track URI, 602 null dedupe keys retained to preserve ambiguous records; no archive records discarded.
+- Combined database total is 263,523 events, including 12 separately captured Spotify Recently Played events.
+- Archive date range: 2022-04-25 17:51:30 UTC through 2026-12-27 23:13:14 UTC.
+- Added the album analytics view and expanded the dashboard overview API to return daily coverage across the full archive plus top-20 artist, album and track summaries.
+- Verified the Veyra overview endpoint returns HTTP 200 with live Supabase data; latest typecheck clean; current automated test suite: 1 passed, 0 failed (2 hook specs excluded by default).
+- The Make live-capture scenario remains active hourly with healthy Spotify and Supabase connections. A manual run completed successfully but received no new Spotify bundles (one operation); this does not yet prove a fresh play has traversed the entire pipeline. The on-demand gap backfill also succeeded with 0 plays fetched after the latest stored recent-played cursor.
+- App remains unpublished. The first publish is configured to be internal behind Floot sign-in; do not switch to public publishing or expose Supabase credentials.
