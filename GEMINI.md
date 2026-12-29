@@ -26,6 +26,8 @@ Priorities:
 - `flowforge_sync_runs` had zero rows at last check; reliable run logging remains important.
 - Make scenario `7632594`, “FlowForge | Live Spotify Capture”, is active and polls Spotify Recently Played hourly. Its Spotify and Supabase connections were healthy at last inspection. Do not change or deactivate it without explicit approval.
 - Make scenario `7635142`, “FlowForge | Spotify Gap Backfill”, is active and on-demand, with healthy connections at last inspection.
+- The live capture scenario's Spotify Watch Recently Played trigger is configured with limit 50 and relies on Make's internal polling cursor; its module config has no explicit cursor field. The Supabase module upserts by `event_key` with merge-duplicates.
+- The active on-demand Spotify Gap Backfill scenario accepts an `after_ms` cursor, fetches one 50-item page, inserts through the existing `ingest_spotify_recently_played` RPC, and returns Spotify's `cursors.after` for the next page. It is a production-writing workflow; do not expose or run it through a new agent without owner approval.
 - GitHub repository: `davalente5/veyra`, default branch `main`, currently public.
 - Draft PR #1, https://github.com/davalente5/veyra/pull/1, reconciles the source of deployed MCP v6 with GitHub. It is open, draft and unmerged. Keep it separate; do not merge without review.
 - A previous Claude capture-poller proposal passed six supplied unit tests but is not deployment-ready. Key issues: no pagination/durable cursor, incomplete overflow detection, ignored refresh-token rotation, misleading fetched metrics, strict cutoff boundary, weak retry/error handling, and no podcast episode coverage.
