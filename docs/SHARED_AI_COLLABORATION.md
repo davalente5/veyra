@@ -76,7 +76,7 @@ No Anthropic API key is currently configured or available to this project. Do no
 
 ## Immediate next steps
 
-1. Owner connects Claude to the Veyra MCP endpoint using the separate connector credential already issued. Verify `veyra_health` and `statsfm_resolve_public_profile` from Claude.
+1. Owner generates a fresh high-entropy MCP key privately, inserts only its SHA-256 hash into `public.veyra_mcp_api_keys`, and connects Claude to the Veyra MCP endpoint with Authorization: Bearer. Verify `veyra_health`, `listening_history_summary`, and `statsfm_resolve_public_profile` from Claude.
 2. Add official Supabase and GitHub connectors to Claude. Explore Make and Dropbox connector availability in Claude and authorize only relevant accounts.
 3. Test stats.fm public profile resolution for `demavid`; resolve its internal user ID through documented/official means, then compare accessible public/recent stream data. Respect privacy and terms; no private scraping or access bypass.
 4. Expand Veyra MCP with bounded read tools for schemas, sync state, data-quality summaries, playlist version summaries, and job status. Add write tools only for well-defined idempotent operations with validation and confirmation.
