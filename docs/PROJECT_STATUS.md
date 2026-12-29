@@ -75,3 +75,14 @@ Veyra is a private Spotify listening-history archive and analytics dashboard. Pr
 - App remains unpublished. The first publish is configured to be internal behind Floot sign-in; do not switch to public publishing or expose Supabase credentials.
 
 - Added a database trigger for new `spotify_recently_played` inserts to maintain `flowforge_sync_state` with the last event key, last played/ingested timestamps, and cumulative captured-event count. The trigger is installed; its live write will be confirmed when Spotify supplies a new play.
+
+
+## Playlist archive and version control foundation (2026-12-29)
+- Spotify's authenticated `GET /v1/me/playlists` returned 1,529 playlist entries. Veyra ingested the full paginated library into `veyra_playlist_registry`; 1,527 unique playlist IDs are stored after deduplication.
+- Created service-role-only, RLS-protected `veyra_playlist_snapshots`, `veyra_playlist_snapshot_items`, and `veyra_playlist_snapshot_chunks` tables.
+- Captured 50 complete baseline snapshots covering 5,033 playlist items. All snapshots are marked completed; none are left partial.
+- The `pm/` playlist (3,021 items) was captured in 51 pages of 60 items, with the final 21-item page, then finalized only after count and contiguous-position checks passed.
+- Implemented idempotent snapshot start, chunk append, finalize, and compare RPCs. Duplicate chunks are replay-safe; changed content under the same chunk index is rejected. Comparison tracks additions, removals and position changes, including repeated track occurrences.
+- Tested the Make workflows for starting a snapshot, saving a 60-item Spotify API page, saving the final partial page, and finalizing; verified the returned snapshot was completed with 101 items. Test records were removed afterward.
+- Snapshot coverage is a baseline for the first 50 playlists returned by the initial playlist listing, not all 1,527 registered playlists. The registry contains 1,527 unique playlists; future snapshots should be captured before edits or on a chosen schedule. No playlist contents were edited by this work.
+- Added chunked snapshot workflows for large playlists up to 100,000 items, with 60-item Spotify API pages. The full playlist library is registered, but only 50 playlists currently have stored item snapshots.
