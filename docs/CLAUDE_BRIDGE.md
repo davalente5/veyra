@@ -18,17 +18,32 @@ Supabase project: `vtgulubfqowbbsafpigh`
 3. Enter the MCP endpoint above.
 4. Choose **API key** authentication.
 5. Choose **Authorization: Bearer**.
-6. Paste the separate connector key supplied to the owner.
-7. Add/connect the connector, then test `veyra_health` and `statsfm_resolve_public_profile`.
+6. Paste the newly generated private connector key.
+7. Add/connect the connector, then test `veyra_health`, `listening_history_summary`, and `statsfm_resolve_public_profile`.
 
 The server is deployed with Supabase gateway JWT verification disabled because it implements its own bearer-token authentication. Every MCP POST request must provide a token of at least 40 characters. The server hashes the supplied token with SHA-256 and checks it against `public.veyra_mcp_api_keys`. Only the hash is stored. The table has RLS enabled and is accessed by the server using its server-side Supabase service credential. Never expose that service credential.
 
-To create a new connector key, generate a high-entropy token locally (for example with a password manager or a local cryptographic random generator). Keep the raw token out of ChatGPT, GitHub, and project documentation. Insert only its SHA-256 hash into `public.veyra_mcp_api_keys`; `pgcrypto` is installed in the `extensions` schema. Example SQL, replacing the placeholder locally:\n\n```sql\ninsert into public.veyra_mcp_api_keys (key_hash, label)\nvalues (encode(extensions.digest(convert_to('PASTE_PRIVATE_TOKEN_HERE', 'UTF8'), 'sha256'), 'hex'), 'Claude Web MCP v3');\n```\n\nThen paste the raw token directly into Claude's connector settings using Authorization: Bearer. Verify the connector works, and revoke any previous key rows. Never paste the token into this chat.
+To create a new connector key, generate a high-entropy token locally (for example with a password manager or a local cryptographic random generator). Keep the raw token out of ChatGPT, GitHub, and project documentation. Insert only its SHA-256 hash into `public.veyra_mcp_api_keys`; `pgcrypto` is installed in the `extensions` schema. Example SQL, replacing the placeholder locally:
+
+```sql
+insert into public.veyra_mcp_api_keys (key_hash, label)
+values (encode(extensions.digest(convert_to('PASTE_PRIVATE_TOKEN_HERE', 'UTF8'), 'sha256'), 'hex'), 'Claude Web MCP v3');
+```
+
+Then paste the raw token directly into Claude's connector settings using Authorization: Bearer. Verify the connector works, and revoke any previous key rows. Never paste the token into this chat.
 
 ## Tools currently exposed
 
-- `veyra_health`: read-only live counts and newest listening event from allowlisted Veyra tables.
-- `statsfm_resolve_public_profile`: read-only check of the public stats.fm profile page and a profile API endpoint candidate.
+- `veyra_health`: database health, event count, playlist registry/snapshot counts, oldest and newest events.
+- `listening_history_summary`: archive counts and recent daily aggregates.
+- `search_listening_history`: bounded search by date, track, artist, album, or source.
+- `get_analytics`: fixed allowlisted daily/monthly/artist/track/album analytics views.
+- `get_playlist_registry`: paged playlist registry.
+- `get_playlist_snapshots`: saved playlist versions and hashes.
+- `get_playlist_snapshot_items`: paged exact-order contents of a saved version.
+- `get_import_status`: historical import batches and checksums.
+- `get_sync_runs`: recent sync/backfill run outcomes.
+- `statsfm_resolve_public_profile`: read-only probe of a public stats.fm profile and whether its public user route accepts the supplied username.
 
 No arbitrary SQL, database writes, Spotify playback controls, playlist edits, secret reads, or unrestricted database access are exposed. Authentication updates `last_used_at` for the matching connector-key row.
 
@@ -51,12 +66,12 @@ Veyra is a private Spotify listening-history archive and analytics project. The 
 - Supabase URL: `https://vtgulubfqowbbsafpigh.supabase.co`
 - Supabase project is active and healthy.
 - Historical Spotify extended-history import completed: 263,511 events, date range 2022-04-25 through 2026-12-27.
-- Most recent previously verified total: 263,524 listening events (historical import plus later Spotify recent-played additions). Re-check live totals before reporting.
+- Latest verified total: 263,524 listening events, comprising 263,511 extended-history archive rows and 13 Spotify recent-played rows.
 - Existing tables include `listening_events`, `flowforge_sync_runs`, `flowforge_sync_state`, `flowforge_import_chunks`, `veyra_playlist_registry`, `veyra_playlist_snapshots`, `veyra_playlist_snapshot_items`, and `veyra_playlist_snapshot_chunks`.
 - RLS is enabled on listening and playlist archive data. Access is restricted to service role. Never weaken RLS.
-- Playlist registry previously contained 1,527 unique playlists. 52 completed snapshots and 5,237 snapshotted items were previously verified; 1,475 playlists still needed snapshots at that checkpoint. Re-check current values before reporting.
-- Make live-capture scenario ID `7632594` ("FlowForge | Live Spotify Capture") was active on an hourly schedule. It polls recently played tracks, not true continuous playback. A manual run completed without errors but did not necessarily add a new row.
-- Make gap-backfill scenario ID `7635142` is active on-demand.
+- Latest verified playlist counts: 1,527 registered playlists, 52 snapshots, and 5,237 snapshot items. The current Queue Time Capsule has 88 items and two preserved versions; its latest snapshot matches the current Spotify playlist.
+- Make live-capture scenario `7632594` remains active hourly. It polls recently played tracks, not true continuous playback. The latest manual run succeeded but added no new row; newest stored event remained 2026-12-29 18:06:26.801 UTC.
+- Make gap-backfill scenario `7635142` is active on-demand. The latest backfill returned zero new plays, indicating no new Spotify recent-played items after the saved cursor at that check.
 - Make Free plan allowance is limited; avoid wasteful polling or excessive operations.
 - Recent-played records may not include `ms_played`. Never invent play duration.
 - Veyra Floot project ID: `b3736c9d-de92-43f2-ae07-0e9ed4415cbb`.
