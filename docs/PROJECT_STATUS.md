@@ -17,7 +17,7 @@ Veyra is a private Spotify listening-history archive and analytics dashboard. Pr
 
 ## Historical archive
 - Extended Streaming History export: 263,511 records, dated 2022-04-25 through 2026-12-27.
-- Canonical Dropbox file verified at `/Veyra/flowforge_historical_import.csv` (66,768,339 bytes). Dropbox content hash matches the prepared local CSV; SHA-256 `b2b5f3709d7dc0228e5fe2bc5c7554115e15e29b4864d49829e393077d0d5be0`.
+- Canonical Dropbox file verified at `/Veyra/flowforge_historical_import.csv` (66,768,339 bytes). Dropbox content hash matches the prepared local CSV; SHA-256 `b2b5f3709d7dc0228e5fe2bc5c7554115e29b4864d49829e393077d0d5be0`.
 - CSV has 263,511 data rows and the expected 16-column schema. `raw_event` uses the database default `{}`.
 - Import batch `4dade323-3fe0-432e-92c6-fa186b5bee0a` is `pending`: 263,511 expected, 0 imported. The 503 occurred before any archive rows were inserted; database count remains 12 total, 0 archive rows.
 - Direct 66.8 MB request to the Supabase Edge Function is not viable. Next ingestion design must use chunked transfer or a trusted server-side Dropbox API fetch; do not retry the same full-size multipart request.
@@ -47,3 +47,14 @@ Veyra is a private Spotify listening-history archive and analytics dashboard. Pr
 - Preserve raw events and avoid destructive migrations or imports without verification.
 - Prefer free service tiers and monitor their limits.
 - Distinguish implemented, tested, and pending work accurately.
+
+
+## Veyra app build (2026-12-29)
+- Created the Veyra app in Floot Free: project `b3736c9d-de92-43f2-ae07-0e9ed4415cbb`.
+- Built the initial dark, responsive dashboard shell with live-data states, minute-based metrics, artist/track rankings, and archive diagnostics. All sample/demo figures were removed from the live dashboard view.
+- Added protected backend endpoint `GET /_api/veyra-overview` using Floot's `requireViewer()`; it reads the existing Supabase tables and analytics views server-side.
+- Added server-only Supabase REST helper. Supabase URL and service-role key are requested through Floot's secure credential flow; they are not embedded in browser code or committed to GitHub.
+- Added database migration `add_resumable_veyra_archive_chunks`: creates `flowforge_import_chunks` and service-role-only RPC `ingest_veyra_archive_chunk`. Each chunk is 1–1,000 rows, transactionally inserts with `ON CONFLICT DO NOTHING`, checkpoints by batch/chunk index, and updates import progress. Replaying a completed chunk returns its prior result without inserting again.
+- Verified the new chunk table exists, the RPC exists, RLS is enabled, anon/authenticated cannot read the table or execute the RPC, and service_role can execute the RPC.
+- Floot project typecheck is clean. Dashboard data connection and end-to-end import remain pending until the secure Supabase credential is connected and a real data request is verified.
+- Vercel deployment is not yet configured; do not publish the preview as production or claim the dashboard is live until access control and real-data tests pass.
