@@ -22,6 +22,14 @@ The deployed Veyra MCP service is active and speaks MCP over Streamable HTTP:
 
 The server does **not** expose arbitrary SQL, raw listening-history export, credential management, Make scenario mutation, or production deployment. Connect other services separately only when needed.
 
+## Bring over an existing Claude Code setup
+
+If Claude Code was configured on the same computer, Antigravity can import its MCP servers, skills, slash commands, custom subagents and `CLAUDE.md` instructions. In the Antigravity App, use the built-in **Bring over my setup from other Agentic Developer Tools** / Claude Code import flow. Google's migration is designed to be reversible and leaves the original Claude configuration in place.
+
+This imports local Claude Code configuration only. It does not transfer a Claude web conversation, a Claude artifact, or credentials that were never saved in the local Claude Code setup.
+
+Official guide: https://antigravity.google/docs/migration/claude-code/
+
 ## Connect from Antigravity App (easiest)
 
 1. Install and open Antigravity: https://antigravity.google/
