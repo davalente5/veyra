@@ -118,7 +118,7 @@ Veyra is a private Spotify listening-history archive and analytics project. The 
 
 ## Security and scope
 
-This bridge is a small, allowlisted read-only MCP surface. Extend it only with narrowly scoped tools and tests. Before adding any write capability, define the exact operation, require confirmation for consequential changes, and preserve existing access controls. Never add a generic SQL execution tool.
+This bridge is an allowlisted MCP surface with read-only project/data tools and narrowly scoped task-queue writes. Extend it only with narrowly scoped tools and tests. Consequential changes must stop at an approval checkpoint. Preserve existing access controls. Never add a generic SQL execution tool.
 
 ## Autonomous execution and usage-limit recovery
 
