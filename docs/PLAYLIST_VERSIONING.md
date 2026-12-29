@@ -27,7 +27,7 @@ The SQL comparison function `compare_veyra_playlist_snapshots(old_id,new_id)` re
 - Spotify returned 1,529 playlist entries; Veyra stored 1,527 unique playlist IDs in the registry.
 - 51 completed baseline snapshots currently cover 5,034 playlist items.
 - The `pm/` playlist was captured in 51 pages, including its final partial page, and verified at 3,021 items.
-- The first 50 playlist entries from the initial listing were snapshotted; one additional previously un-snapshotted playlist was captured using the reusable before-edit workflow.
-- 1,476 registered playlists do not yet have a stored item snapshot. They remain available in the registry and can be snapshotted on demand before edits. The initial baseline was not falsely represented as covering every playlist.
+- The first 50 playlist entries from the initial listing were snapshotted; two additional playlists (including Release Radar) were captured using the reusable before-edit workflow.
+- 1,475 registered playlists do not yet have a stored item snapshot. They remain available in the registry and can be snapshotted on demand before edits. The initial baseline was not falsely represented as covering every playlist.
 
 No Spotify playlist contents were edited during this setup.
