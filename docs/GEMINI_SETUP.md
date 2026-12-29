@@ -1,0 +1,108 @@
+# Connect Veyra to Google Antigravity
+
+This is the recommended Gemini-family agent setup for Veyra as of 2026-12-29.
+
+## Important product change
+
+For individual free and Google AI Pro/Ultra accounts, Google's Gemini CLI stopped serving requests on 2026-06-18. Google directs those users to **Antigravity CLI**. Gemini CLI remains supported for qualifying enterprise Code Assist and paid API/Vertex users. Use Antigravity CLI unless you have one of those supported Gemini CLI entitlements.
+
+Official references:
+- https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/
+- https://antigravity.google/docs/mcp/
+- https://antigravity.google/docs/cli/gcli-migration/
+
+## What Veyra already exposes
+
+The deployed Veyra MCP service is active and speaks MCP over Streamable HTTP:
+
+- Endpoint: `https://vtgulubfqowbbsafpigh.supabase.co/functions/v1/veyra-mcp`
+- Health check: append `/health`
+- Authentication: send the Veyra MCP API key in the `x-api-key` HTTP header.
+- The server exposes allowlisted Veyra tools for health, listening history, analytics, playlists/snapshots, import/sync status, project map, and durable task queue operations.
+
+The server does **not** expose arbitrary SQL, raw listening-history export, credential management, Make scenario mutation, or production deployment. Connect other services separately only when needed.
+
+## Connect from Antigravity App (easiest)
+
+1. Install and open Antigravity: https://antigravity.google/
+2. Sign in with the Google account you want to use.
+3. Open **Plugins → Installed → MCP Servers**. If MCP Servers is hidden, switch **Settings → General → Interface Layout** to **Software Engineering**.
+4. Choose **Add MCP Server (+) → + Custom**.
+5. Server URL:
+   `https://vtgulubfqowbbsafpigh.supabase.co/functions/v1/veyra-mcp`
+6. Name it `veyra`.
+7. Add an extra HTTP header:
+   - Name: `x-api-key`
+   - Value: your Veyra MCP API key
+8. Save, then confirm the server shows connected and its tools are available.
+
+Never paste the API key into a chat, issue, pull request, source file, or shared screenshot. If you cannot locate the existing plaintext key, do not try to recover it from the database: Veyra stores only hashes. Ask the Veyra maintainer to provision a fresh key through a secure one-time delivery path.
+
+## Connect from Antigravity CLI
+
+Install Antigravity CLI using Google's official installation instructions: https://antigravity.google/docs/cli/
+
+The global MCP configuration file is:
+
+`~/.gemini/config/mcp_config.json`
+
+Add this entry, preserving any existing `mcpServers` entries:
+
+```json
+{
+  "mcpServers": {
+    "veyra": {
+      "serverUrl": "https://vtgulubfqowbbsafpigh.supabase.co/functions/v1/veyra-mcp",
+      "headers": {
+        "x-api-key": "PASTE_YOUR_VEYRA_MCP_KEY_HERE"
+      },
+      "timeoutSeconds": 600
+    }
+  }
+}
+```
+
+Keep this file on your own device only. Do not commit it. Restrict its file permissions where your operating system supports that.
+
+Start Antigravity CLI, run `/mcp`, and verify that `veyra` is connected. Then ask it to call the Veyra health tool and project-map tool. A successful connection should return live counts and the tool list.
+
+## Connect GitHub separately
+
+The Veyra MCP endpoint does not grant GitHub repository access. In Antigravity, use the official GitHub MCP server/plugin from the Antigravity Marketplace if available. Otherwise follow the official GitHub MCP server setup and create a fine-grained token limited to the `davalente5/veyra` repository and only the permissions needed for the task. Prefer read-only first; enable contents/pull-request write access only if you want the agent to create branches and draft PRs. Never grant organization-wide access unnecessarily.
+
+Official server: https://github.com/github/github-mcp-server
+
+## Connect Supabase separately only if needed
+
+Veyra's custom MCP is the safer starting point for Veyra work. It already exposes a limited, purpose-built interface. Do not give a second agent the Supabase service-role key.
+
+If direct Supabase project administration is genuinely needed, use the official Supabase MCP OAuth flow from the Antigravity Marketplace or Supabase's official MCP documentation. Grant only the project and scopes required. Do not disable RLS or expose private tables to make the integration work.
+
+Official docs: https://supabase.com/docs/guides/getting-started/mcp
+
+## Make, Dropbox, Spotify, Floot, Lovable, Vercel and Replit
+
+ChatGPT's existing app connections do not automatically transfer to Google Antigravity. Each external service needs its own supported Antigravity Marketplace plugin, official MCP server, or explicitly scoped API connection and authorization.
+
+Connect services incrementally, not all at once:
+1. Veyra MCP first.
+2. GitHub read access.
+3. Dropbox read access for project handoff/archive files if needed.
+4. Make read access to inspect scenarios and operations.
+5. Spotify only through an authorized integration with the minimum required scopes.
+6. Supabase direct administration only if the limited Veyra MCP cannot perform the needed read.
+7. Floot/Lovable/Vercel/Replit only when a concrete project task requires them.
+
+Do not paste any API tokens, refresh tokens, service-role keys, passwords, or OAuth secrets into this repository or into an AI chat.
+
+## First verification prompt
+
+After connecting Veyra, paste this into Antigravity:
+
+> You are continuing the existing Veyra project, not starting a new one. Read GEMINI.md and docs/GEMINI_SETUP.md. Connect to the configured Veyra MCP server, call its health and project-map tools, list the durable task queue, and inspect the current GitHub pull requests. Do not deploy, publish, change production Make schedules, change credentials, delete data, spend money, merge PRs, or alter security settings. Report verified facts, identify the next highest-value reversible task, and save a durable checkpoint before any long operation. Preserve unknown listening durations as null and distinguish playback observations from confirmed completed streams.
+
+## Troubleshooting
+
+- `401 Unauthorized`: the API key is missing, incorrect, revoked, or sent under the wrong header. Use `x-api-key`, not `Authorization`, for this Veyra server.
+- No tools listed: verify the exact endpoint, Streamable HTTP transport, and that the health endpoint returns the Veyra service status.
+- Do not share the key in chat to troubleshoot. Rotate/provision it through a secure channel instead.
