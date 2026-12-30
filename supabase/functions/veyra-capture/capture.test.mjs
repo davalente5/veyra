@@ -580,6 +580,17 @@ test("first run uses the maximum stored play when the legacy trigger checkpoint 
   assert.deepEqual([r.status, r.inserted_count, w.state.cursor], ["completed", 4, item(9).played_at]);
 });
 
+test("first bootstrap reconciles older missing plays from the newest Spotify page", async () => {
+  const w = world();
+  w.events.push(...normalise(range(3, 10)).rows); // seven newest plays are already stored
+  w.plays = range(0, 10); // Spotify still returns three older plays before the stored maximum
+  const r = await w.run();
+  assert.deepEqual(
+    [r.status, r.inserted_count, r.duplicate_count, r.metadata.late, w.state.cursor, w.events.length],
+    ["completed", 3, 7, 3, item(9).played_at, 10],
+  );
+});
+
 test("a play that appears late, older than the cursor, is captured exactly once", async () => {
   const w = world();
   w.plays = [item(0), item(1), item(3), item(4)]; await w.run();
