@@ -1,37 +1,55 @@
-# Capture lease design rehearsal
+# Capture lease and fencing design
 
-**Status: isolated PostgreSQL test harness only. Not a Supabase migration and not wired into the live capture function.**
+**Status: implemented in draft PR #8; not applied to the live Supabase project.** PR #7 contains the isolated PostgreSQL design rehearsal. PR #8 adds a CLI-generated migration and wires the capture worker to the lease RPCs.
 
 ## Why this exists
 
-The capture worker currently checks for an active run and inserts a run record in separate database requests. Two workers can pass that check at the same time. A normal transaction-scoped lock is not suitable across Spotify HTTP requests because the database transaction ends between requests.
+The earlier worker checked for an active run and inserted a run record in separate database requests. Two workers could pass that check at the same time. A transaction-scoped advisory lock cannot safely span the Spotify HTTP requests because the database transaction ends between requests.
 
-This rehearsal tests a durable lease row with a monotonically increasing fencing token:
+The durable lease in `supabase/migrations/20261230070610_capture_lease.sql` is keyed to `veyra-capture` and carries an owner UUID, expiry, and monotonically increasing fencing token.
 
-1. A worker acquires the lease with one atomic `INSERT ... ON CONFLICT ... DO UPDATE ... WHERE expires_at <= clock_timestamp() RETURNING fencing_token`.
-2. While its lease is active, a competing worker receives no token.
-3. The current owner can renew an unexpired lease; another owner or an old fencing token cannot.
-4. After expiry, a new owner can acquire the lease, and the fencing token increases.
-5. Every saved-state write must check the owner, token, and unexpired lease in the same database transaction that writes the checkpoint.
-6. A stale worker must not be able to save an old cursor or token after a newer worker has taken over.
-7. A worker may release only the lease identified by its own owner ID and fencing token.
+## Worker behaviour
 
-## Safety properties in this rehearsal
+1. Generate one owner UUID for the invocation.
+2. Acquire the lease atomically before loading state, refreshing a Spotify token, or making Spotify requests.
+3. A competing invocation receives no token and exits as `run_in_progress`.
+4. Renew the lease before Spotify requests and before event/state work. The lease is 120 seconds by default.
+5. Persist a rotated Spotify refresh token through the fenced state RPC before continuing.
+6. Commit the final cursor and state through a database function that locks and validates the current lease row in the same transaction as the state upsert.
+7. Release the lease in `finally`. If release fails, it expires automatically.
 
-- Uses a separate PostgreSQL test database in GitHub Actions.
-- Creates only test tables and functions in that ephemeral database.
-- Uses `SECURITY INVOKER`; no broad privileged function.
-- Enables RLS and grants only the test `service_role` access.
-- Explicitly revokes function execution from `PUBLIC`, `anon`, and `authenticated`.
-- Does not connect to Supabase, Make, Spotify, or any production service.
+Acquisition retries use the same owner UUID. Repeating an acquisition for that same active owner returns the same fencing token, making a lost response safe to retry. A different owner can take over only after expiry, and that takeover increments the token.
 
-## What it does not prove
+## Database security
 
-- It does not yet integrate the lease with `capture.mjs`.
-- It does not test Edge Function scheduling, lease renewal under slow Spotify responses, or production PostgREST permissions.
-- It does not replace a reviewed Supabase migration.
-- It does not authorize schema changes, deployment, Make cutover, or backfill.
+- The lease table has RLS enabled.
+- Direct table privileges are revoked from `PUBLIC`, `anon`, and `authenticated`; only `service_role` receives the required table grants.
+- RPC execution is revoked from `PUBLIC`, `anon`, and `authenticated`, and granted only to `service_role`.
+- Functions use `SECURITY INVOKER` and an empty `search_path`; relations are schema-qualified.
+- The state-commit RPC only accepts the `veyra_capture` state key.
+- The migration file was created using `supabase migration new capture_lease` in an isolated GitHub Actions runner. The runner was not linked to a Supabase project and received no Supabase credentials.
 
-## Next implementation after the rehearsal passes
+## Validation
 
-Integrate acquisition before token refresh or Spotify requests; renew before long external operations; and replace every ordinary state upsert with a fenced RPC. Ensure token rotation is persisted through the same fenced commit. Add tests for expiry during a slow request, renewal failure, release after failure, and stale worker attempts to overwrite a newer cursor. Generate the real migration using the Supabase CLI, inspect grants/RLS/advisors, then keep it in a separate draft PR for owner review. Never apply it to the live project without approval.
+The PostgreSQL 17 rehearsal tests:
+- two simultaneous owners competing for one lease;
+- safe retry by the same owner;
+- rejection of a competing owner while active;
+- renewal only by the current owner and token;
+- increasing fencing token after expiry;
+- stale owner rejection for renewal, release, and state commit;
+- successful state commit and release by the current owner.
+
+The integration workflow also applies the actual generated migration to a separate, fresh PostgreSQL test database and runs the same checks as `service_role`. The Node capture regression suite checks the worker's lease integration and existing event/cursor behaviour.
+
+## Remaining limits and risks
+
+- No production Supabase migration has been applied and no Edge Function has been deployed.
+- The test database approximates the relevant Supabase roles/RLS grants; it is not a test against the live project's exact PostgREST configuration.
+- Lease renewal is checked before long external work, but a process can still be suspended after Spotify rotates a refresh token and before the fenced database commit. Spotify and Postgres cannot participate in one atomic transaction. The short request timeout and renewable lease reduce this window but cannot eliminate it.
+- Event inserts are idempotent but are not themselves part of the fenced state transaction. If a worker loses its lease during an insert, its cursor commit is rejected; a later run can safely deduplicate the event rows.
+- This lease coordinates Veyra capture invocations only. It does not pause or alter the existing Make scenario.
+
+## Next review
+
+Review the migration against the actual Supabase project schema and role grants, then inspect Supabase security/performance advisors on a development branch if one is available at no cost. Only after explicit approval should anyone apply the migration or deploy the worker. Keep Make, production data, and backfills untouched until a separately approved cutover plan exists.
