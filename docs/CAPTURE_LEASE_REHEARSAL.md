@@ -40,7 +40,7 @@ The PostgreSQL 17 rehearsal tests:
 - stale owner rejection for renewal, release, and state commit;
 - successful state commit and release by the current owner.
 
-The integration workflow also applies the actual generated migration to a separate, fresh PostgreSQL test database and runs the same checks as `service_role`. The Node capture regression suite checks the worker's lease integration and existing event/cursor behaviour.
+The integration workflow also applies the actual generated migration to a separate, fresh PostgreSQL test database and runs the same checks as `service_role`. The Node capture regression suite checks the worker's lease integration, simultaneous pollers, lease expiry during a Spotify request, and existing event/cursor behaviour.
 
 ## Remaining limits and risks
 
