@@ -7,7 +7,8 @@ const API = "https://api.spotify.com/v1/me/player/recently-played";
 const TOKEN_URL = "https://accounts.spotify.com/api/token";
 const PAGE = 50;
 const MAX_PAGES = 5;
-const CAPTURE_BUDGET_MS = 90_000; // reserve at least 60 s of the Edge Function wall-clock limit for final commits/cleanup
+const CAPTURE_BUDGET_MS = 90_000; // Spotify polling budget
+const FUNCTION_DEADLINE_MS = 140_000; // leave 10 s of the 150 s Edge Function allowance for response/runtime cleanup
 const ATTEMPTS = 3;
 const SHORT_WAIT_S = 10; // longer Retry-After values are deferred to a later run
 const STALE_MS = 5 * 60_000;
@@ -37,11 +38,11 @@ async function sameSecret(a, b) {
 }
 
 // Retries network errors, timeouts and 5xx. Errors never include response bodies or headers.
-async function request(ctx, label, url, init = {}, { attempts = ATTEMPTS } = {}) {
+async function request(ctx, label, url, init = {}, { attempts = ATTEMPTS, deadlineAt = ctx.captureDeadlineAt } = {}) {
   for (let n = 1; ; n++) {
     let res;
     try {
-      const remaining = ctx.captureDeadlineAt == null ? ctx.timeoutMs : ctx.captureDeadlineAt - ctx.now();
+      const remaining = deadlineAt == null ? ctx.timeoutMs : deadlineAt - ctx.now();
       if (remaining <= 0) throw new CaptureError("time_budget_exhausted", `${label}: capture execution budget exhausted`);
       const timeoutMs = Math.max(1, Math.min(ctx.timeoutMs, remaining));
       res = await ctx.fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
@@ -62,7 +63,7 @@ async function request(ctx, label, url, init = {}, { attempts = ATTEMPTS } = {})
       if (e instanceof CaptureError) throw e;
       if (n >= attempts) throw new CaptureError("network", `${label}: network error or timeout`);
       const backoff = 500 * 2 ** n;
-      if (ctx.captureDeadlineAt != null && ctx.captureDeadlineAt - ctx.now() <= backoff)
+      if (deadlineAt != null && deadlineAt - ctx.now() <= backoff)
         throw new CaptureError("time_budget_exhausted", `${label}: capture execution budget exhausted`);
       await ctx.sleep(backoff);
     }
@@ -125,7 +126,7 @@ async function accessToken(ctx, db, state, lease) {
       method: "POST",
       headers: { authorization: "Basic " + btoa(`${env.SPOTIFY_CLIENT_ID}:${env.SPOTIFY_CLIENT_SECRET}`), "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refresh }).toString(),
-    });
+    }, { deadlineAt: ctx.spotifyDeadlineAt });
     if (!out?.access_token) throw new CaptureError("bad_response", "Spotify token: no access token");
     delete state.needs_reauth;
     if (out.refresh_token && out.refresh_token !== refresh) {
@@ -152,14 +153,14 @@ async function fetchRecent(ctx, db, state, lease) {
   const playKey = i => `${i?.played_at}|${i?.track?.uri}`;
   let reachedCursor = since === null;
   while (url && pages < MAX_PAGES) {
-    if (ctx.captureDeadlineAt != null && ctx.captureDeadlineAt <= ctx.now()) {
+    if (ctx.spotifyDeadlineAt != null && ctx.spotifyDeadlineAt <= ctx.now()) {
       budgetExhausted = true;
       break;
     }
     let data;
     try {
       await renewLease(db, lease);
-      data = await request(ctx, "Spotify recently-played", url, { headers: { authorization: `Bearer ${token}` } });
+      data = await request(ctx, "Spotify recently-played", url, { headers: { authorization: `Bearer ${token}` } }, { deadlineAt: ctx.spotifyDeadlineAt });
     } catch (e) {
       if (e.code === "time_budget_exhausted") {
         budgetExhausted = true;
@@ -216,9 +217,6 @@ async function capture(ctx, db, state, m, lease) {
     if (baseline && !Number.isNaN(Date.parse(baseline))) state.cursor = new Date(baseline).toISOString();
   }
   const { items, pages, reachedCursor, tieOverflow, budgetExhausted } = await fetchRecent(ctx, db, state, lease);
-  // Stop bounding requests at the poll deadline so the already-fetched rows can
-  // still be stored and the durable state/run records can be committed.
-  ctx.captureDeadlineAt = null;
   m.fetched = items.length;
   m.pages = pages;
   const previous = state.cursor;
@@ -333,19 +331,20 @@ export async function handle(req, env, deps = {}) {
 
       const [run] = await db.startRun({ source: SOURCE, status: "running", started_at: iso(started), metadata: { runner: RUNNER } });
       let status = "completed", error = null, code = null;
-      ctx.captureDeadlineAt = ctx.now() + CAPTURE_BUDGET_MS;
+      ctx.captureDeadlineAt = started + FUNCTION_DEADLINE_MS;
+      ctx.spotifyDeadlineAt = started + CAPTURE_BUDGET_MS;
       try {
         await capture(ctx, db, state, m, lease);
         delete state.blocked_until;
       } catch (e) {
-        ctx.captureDeadlineAt = null;
         status = "failed";
         code = e instanceof CaptureError ? e.code : "internal";
         error = e instanceof CaptureError ? e.message : "internal error";
         if (e.retryAfter) state.blocked_until = iso(ctx.now() + e.retryAfter * 1000);
       } finally {
-        // The state/run commits and lease release get their own reserved time budget.
-        ctx.captureDeadlineAt = null;
+        // The Spotify deadline has elapsed or the poll completed; the wider function
+        // deadline still bounds state/run commits and lease release.
+        ctx.spotifyDeadlineAt = null;
       }
       if (status === "completed") state.last_success = iso(ctx.now());
 
