@@ -13,6 +13,7 @@ create table public.veyra_capture_leases (
 );
 
 alter table public.veyra_capture_leases enable row level security;
+grant usage on schema public to service_role;
 revoke all on table public.veyra_capture_leases from public, anon, authenticated;
 grant select, insert, update on table public.veyra_capture_leases to service_role;
 
