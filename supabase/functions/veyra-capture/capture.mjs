@@ -61,7 +61,13 @@ async function request(ctx, label, url, init = {}, { attempts = ATTEMPTS, deadli
         }
         throw new CaptureError(quota ? "quota_exceeded" : "rate_limited", `${label}: HTTP 429`, { retryAfter: wait });
       }
-      if (res.status >= 500 && n < attempts) { await ctx.sleep(500 * 2 ** n); continue; }
+      if (res.status >= 500 && n < attempts) {
+        const backoff = 500 * 2 ** n;
+        if (deadlineAt != null && deadlineAt - ctx.now() <= backoff)
+          throw new CaptureError("time_budget_exhausted", `${label}: execution budget exhausted`);
+        await ctx.sleep(backoff);
+        continue;
+      }
       const oauth = ["invalid_grant", "invalid_client"].includes(body?.error) ? body.error : null;
       throw new CaptureError(oauth ?? `http_${res.status}`, `${label}: HTTP ${res.status}${oauth ? ` ${oauth}` : ""}`, { status: res.status });
     } catch (e) {
