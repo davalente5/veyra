@@ -74,3 +74,24 @@ then: `PGRST_URL=http://127.0.0.1:3000 SERVICE_JWT=<local jwt> node supabase/fun
 
 ## Tests
 `node --test supabase/functions/veyra-capture/capture.test.mjs` (also passes under `deno test`).
+
+## Plays sharing a timestamp
+
+`before` is exclusive and Spotify documents no ordering for tied `played_at` values. When the poller
+follows `next`, it asks for `before = oldest + 1` so the boundary timestamp is returned again, and
+drops the repeats. If that returns nothing new, it follows Spotify's own `next` URL.
+
+If an overlap returns a full page (50) containing only the same timestamp and no new
+plays, the poller marks `timestamp_tie_overflow` and holds the cursor. It still
+normalises and stores the known unique rows from the fetched pages before reporting
+the ambiguity; repeated polls are idempotent. The API exposes no offset or secondary
+tie-break cursor, so it cannot safely prove whether additional plays at that exact
+millisecond were omitted. A 50-item same-millisecond page is therefore an ambiguity
+signal, not proof that a 51st play exists.
+
+Not covered, and not verifiable from the documentation:
+
+- more plays at one timestamp than fit on a page (50);
+- ties that fall outside whatever history Spotify is willing to return (community reports say 50 items);
+- the same track twice at the same millisecond, which is stored once;
+- late-arriving plays can only be recovered when Spotify includes them in the pages returned during the current poll; the poller now reconciles all fetched pages, including records older than the saved cursor. It cannot recover records outside Spotify's returned window.
