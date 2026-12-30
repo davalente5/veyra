@@ -10,7 +10,7 @@ const request = (secret = env.POLL_SECRET) => new Request("https://f.test", { me
 
 // In-memory Spotify + PostgREST with the two unique keys the real table has.
 function world() {
-  const w = { events: [], runs: [], state: null, legacyState: null, plays: [], clock: T0 + 10 * 3600_000, sleeps: [], calls: [], faults: [], validRefresh: "refresh-1", rotate: false, pageSize: 50, paging: false };
+  const w = { events: [], runs: [], state: null, legacyState: null, plays: [], clock: T0 + 10 * 3600_000, sleeps: [], calls: [], faults: [], validRefresh: "refresh-1", rotate: false, pageSize: 50, paging: false, lease: null, fencingToken: 0, acquireGate: null };
   const json = (body, status = 200, headers) => new Response(body === null ? "" : JSON.stringify(body), { status, headers });
   w.fetch = async (url, init = {}) => {
     const u = new URL(url), method = init.method ?? "GET", table = u.pathname.split("/").pop();
@@ -37,6 +37,37 @@ function world() {
     }
     const body = init.body ? JSON.parse(init.body) : null;
     const q = u.searchParams;
+    if (name === "POST veyra_acquire_capture_lease") {
+      if (w.acquireGate) {
+        const gate = w.acquireGate;
+        gate.count++;
+        if (gate.count === 2) gate.release();
+        await gate.promise;
+      }
+      const ownerId = body.p_owner_id;
+      const expired = !w.lease || w.lease.expiresAt <= w.clock;
+      if (expired || w.lease.ownerId === ownerId) {
+        if (expired) w.fencingToken++;
+        w.lease = { ownerId, token: w.fencingToken, expiresAt: w.clock + body.p_ttl_seconds * 1000 };
+        return json(w.lease.token);
+      }
+      return json(null);
+    }
+    if (name === "POST veyra_renew_capture_lease") {
+      const ok = Boolean(w.lease && w.lease.ownerId === body.p_owner_id && w.lease.token === body.p_fencing_token && w.lease.expiresAt > w.clock);
+      if (ok) w.lease.expiresAt = w.clock + body.p_ttl_seconds * 1000;
+      return json(ok);
+    }
+    if (name === "POST veyra_commit_capture_state") {
+      const ok = Boolean(w.lease && w.lease.ownerId === body.p_owner_id && w.lease.token === body.p_fencing_token && w.lease.expiresAt > w.clock && body.p_state_key === "veyra_capture");
+      if (ok) w.state = structuredClone(body.p_state_value);
+      return json(ok);
+    }
+    if (name === "POST veyra_release_capture_lease") {
+      const ok = Boolean(w.lease && w.lease.ownerId === body.p_owner_id && w.lease.token === body.p_fencing_token);
+      if (ok) w.lease.expiresAt = w.clock;
+      return json(ok);
+    }
     if (name === "GET listening_events") {
       let rows = w.events.filter(e => e.source === q.get("source").slice(3));
       for (const c of q.getAll("played_at")) {
@@ -74,8 +105,8 @@ function world() {
     }
     throw new Error(`unhandled ${name}`);
   };
-  w.run = async (overrides = {}) => {
-    w.clock += 600_000;
+  w.run = async (overrides = {}, advance = true) => {
+    if (advance) w.clock += 600_000;
     const res = await handle(request(), { ...env, ...overrides }, { fetch: w.fetch, now: () => w.clock, sleep: async ms => { w.sleeps.push(ms); } });
     return { code: res.status, ...(await res.json()) };
   };
@@ -195,11 +226,25 @@ test("a run killed after inserting is marked interrupted and recovered without d
   assert.deepEqual([r.inserted_count, w.events.length, w.runs.find(x => x.id === 99).error_message], [2, 8, "interrupted"]);
 });
 
-test("does not overlap a run that is still active", async () => {
+test("an unexpired lease prevents a second run", async () => {
   const w = world();
-  w.runs.push({ id: 1, status: "running", started_at: new Date(w.clock + 600_000).toISOString() });
-  assert.equal((await w.run()).reason, "run_in_progress");
+  w.lease = { ownerId: "00000000-0000-4000-8000-000000000001", token: 1, expiresAt: w.clock + 120_000 };
+  assert.equal((await w.run({}, false)).reason, "run_in_progress");
   assert.ok(!w.calls.includes("token"));
+});
+
+test("two simultaneous pollers cannot both acquire the capture lease", async () => {
+  const w = world();
+  w.plays = range(0, 4);
+  let release;
+  const promise = new Promise(resolve => { release = resolve; });
+  w.acquireGate = { count: 0, promise, release };
+  const [a, b] = await Promise.all([w.run({}, false), w.run({}, false)]);
+  const results = [a, b];
+  assert.equal(results.filter(r => r.status === "completed").length, 1);
+  assert.equal(results.filter(r => r.reason === "run_in_progress").length, 1);
+  assert.equal(w.runs.length, 1);
+  assert.equal(w.events.length, 4);
 });
 
 test("stores a rotated refresh token encrypted and uses it next time", async () => {
