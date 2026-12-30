@@ -179,7 +179,7 @@ async function capture(ctx, db, state, m) {
     m.newest = new Date(Math.max(...times)).toISOString();
   }
   if (!rows.length) { // every item was deliberately skipped, so move past them
-    if (m.newest) state.cursor = m.newest;
+    if (m.newest && (!state.cursor || Date.parse(m.newest) > Date.parse(state.cursor))) state.cursor = m.newest;
     return;
   }
 
@@ -188,7 +188,7 @@ async function capture(ctx, db, state, m) {
   const cutoff = last?.[0] ? Date.parse(last[0].played_at) : 0;
   const recent = rows.filter(r => Date.parse(r.played_at) > cutoff);
   m.before_cutoff = rows.length - recent.length;
-  if (!recent.length) { state.cursor = m.newest; return; }
+  if (!recent.length) { if (m.newest && (!state.cursor || Date.parse(m.newest) > Date.parse(state.cursor))) state.cursor = m.newest; return; }
 
   // Match on instant + track, because Make and the backfill RPC may format the same time differently.
   const range = `played_at=gte.${encodeURIComponent(recent[0].played_at)}&played_at=lte.${encodeURIComponent(recent.at(-1).played_at)}`;
@@ -217,7 +217,7 @@ async function capture(ctx, db, state, m) {
     }
   }
   if (m.failed) throw new CaptureError("insert_failed", `${m.failed} row(s) rejected by the database`);
-  state.cursor = m.newest; // only after everything is stored
+  if (m.newest && (!state.cursor || Date.parse(m.newest) > Date.parse(state.cursor))) state.cursor = m.newest; // only after everything is stored
 }
 
 export async function handle(req, env, deps = {}) {
