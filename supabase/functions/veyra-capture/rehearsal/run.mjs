@@ -20,7 +20,8 @@ const run = async () => {
   return res.json();
 };
 const get = async path => (await fetch(`${base}/${path}`, { headers: { authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}` } })).json();
-const step = name => console.log("ok -", name);\nawait fetch(`${base}/veyra_spotify_credentials`, { method: "POST", headers: { authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`, "content-type": "application/json", prefer: "resolution=merge-duplicates" }, body: JSON.stringify({ singleton: true, encrypted_refresh_token: await seal("k", "r1"), spotify_user_id: "test-user", granted_scope: "user-read-recently-played" }) });
+const step = name => console.log("ok -", name);
+await fetch(`${base}/veyra_spotify_credentials`, { method: "POST", headers: { authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`, "content-type": "application/json", prefer: "resolution=merge-duplicates" }, body: JSON.stringify({ singleton: true, encrypted_refresh_token: await seal("k", "r1"), spotify_user_id: "test-user", granted_scope: "user-read-recently-played" }) });
 
 plays = Array.from({ length: 20 }, (_, n) => item(n));
 let r = await run();
