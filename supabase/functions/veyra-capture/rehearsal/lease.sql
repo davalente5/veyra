@@ -59,6 +59,33 @@ begin
 end;
 $$;
 
+create or replace function public.veyra_renew_capture_lease(
+  p_lease_key text,
+  p_owner_id uuid,
+  p_fencing_token bigint,
+  p_ttl_seconds integer default 120
+) returns boolean
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+begin
+  if p_ttl_seconds < 10 or p_ttl_seconds > 900 then
+    raise exception 'invalid lease ttl' using errcode = '22023';
+  end if;
+
+  update public.veyra_capture_leases
+     set expires_at = clock_timestamp() + make_interval(secs => p_ttl_seconds),
+         updated_at = clock_timestamp()
+   where lease_key = p_lease_key
+     and owner_id = p_owner_id
+     and fencing_token = p_fencing_token
+     and expires_at > clock_timestamp();
+
+  return found;
+end;
+$$;
+
 create or replace function public.veyra_commit_capture_state(
   p_lease_key text,
   p_owner_id uuid,
@@ -115,8 +142,10 @@ end;
 $$;
 
 revoke all on function public.veyra_acquire_capture_lease(text, uuid, integer) from public, anon, authenticated;
+revoke all on function public.veyra_renew_capture_lease(text, uuid, bigint, integer) from public, anon, authenticated;
 revoke all on function public.veyra_commit_capture_state(text, uuid, bigint, text, jsonb) from public, anon, authenticated;
 revoke all on function public.veyra_release_capture_lease(text, uuid, bigint) from public, anon, authenticated;
 grant execute on function public.veyra_acquire_capture_lease(text, uuid, integer) to service_role;
+grant execute on function public.veyra_renew_capture_lease(text, uuid, bigint, integer) to service_role;
 grant execute on function public.veyra_commit_capture_state(text, uuid, bigint, text, jsonb) to service_role;
 grant execute on function public.veyra_release_capture_lease(text, uuid, bigint) to service_role;
