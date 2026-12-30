@@ -19,4 +19,5 @@ One branch from `main` containing the capture stack (#4–#10, #18) and the chec
 Rollback: `select cron.unschedule('veyra-capture');` and keep or re-enable Make.
 
 ## Open before step 3
-No helper exists for the one-time Spotify authorisation.
+- No helper exists for the one-time Spotify authorisation.
+- Since February 2026 a Spotify development-mode app needs its owner to have Premium. Confirm this first; without it the poller cannot be authorised and Make (or another source) has to stay.
