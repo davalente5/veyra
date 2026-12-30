@@ -193,8 +193,10 @@ async function fetchRecent(ctx, db, state, lease) {
 async function capture(ctx, db, state, m, lease) {
   // Migrate the existing Make checkpoint on first run; do not invent a cursor.
   if (!state.cursor) {
-    const legacy = await db.get("Load legacy checkpoint", "flowforge_sync_state?select=state_value&state_key=eq.spotify_recently_played");
-    const baseline = legacy?.[0]?.state_value?.last_played_at;
+    // The legacy AFTER INSERT trigger can move its JSON checkpoint backwards when a late play is inserted.
+    // Derive the bootstrap cursor from the actual maximum stored play instead.
+    const latest = await db.get("Load latest captured play", "listening_events?select=played_at&source=eq.spotify_recently_played&order=played_at.desc,id.desc&limit=1");
+    const baseline = latest?.[0]?.played_at;
     if (baseline && !Number.isNaN(Date.parse(baseline))) state.cursor = new Date(baseline).toISOString();
   }
   const { items, pages, reachedCursor, tieOverflow } = await fetchRecent(ctx, db, state, lease);
