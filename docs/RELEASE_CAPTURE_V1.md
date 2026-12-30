@@ -11,21 +11,22 @@ One branch from `main` containing the capture stack (#4–#10, #18) and the chec
 - The capture lease migration was applied to production on 2026-12-30 at 15:22:58 UTC and verified. Production migration version: `20261230152258`.
 - The lease table has RLS enabled, zero rows, no anon/authenticated table access or RPC execution, and service_role-only table/RPC privileges.
 - Added production OAuth state and encrypted credential tables in migration `20261230163250_spotify_oauth_credentials.sql`. Both have RLS enabled; anon/authenticated have no table privileges; service_role has the required access.
-- Deployed `veyra-spotify-oauth` as ACTIVE v2 with `verify_jwt=false`. Its callback uses one-time hashed state, a browser-bound CSRF cookie/form, checks the granted `user-read-recently-played` scope, verifies the Spotify account, and encrypts the refresh token with AES-GCM before storing it.
-- The OAuth endpoint is deployed but not configured: `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, and `TOKEN_KEY` still need to be entered as Edge Function secrets. OAuth has not yet been exercised end-to-end.
+- Deployed `veyra-spotify-oauth` as ACTIVE v4 with `verify_jwt=false`. The `/start` route creates a one-time random state, stores only its SHA-256 hash with a 10-minute expiry, sets a Secure/HttpOnly/SameSite=Lax callback cookie, and redirects directly to Spotify (no hosted HTML landing page). The callback checks browser-bound state, exchanges the code server-side, verifies `user-read-recently-played`, verifies the Spotify account, and stores the AES-GCM-encrypted refresh token. OAuth was completed successfully on 30 Dec 2026: one credential row exists, one state was consumed, no live state remains, and the stored scope is `user-read-recently-played`.
+- OAuth secrets are configured and end-to-end authorisation is verified. The credential row belongs to the connected Spotify account (display name `david`); the encrypted token payload contains both IV and ciphertext fields. No plaintext token was queried or exposed.
 - Capture worker changes now read and rotate the encrypted credential from the new vault table. Capture worker remains undeployed.
 
 ## Remaining rollout order
 1. Create the Spotify Developer app and register the exact callback URI in `CAPTURE_POLLER.md`.
 2. Set `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `TOKEN_KEY`, and `POLL_SECRET` through Supabase Function Secrets.
-3. Complete OAuth at the deployed `veyra-spotify-oauth/start` endpoint and verify the encrypted credential row.
-4. Complete CI for the OAuth-vault changes, then deploy `veyra-capture`.
+3. OAuth is completed; verify token decryption/refresh with a controlled capture-worker test before deployment.
+4. Complete CI for the production-synced OAuth source and capture worker, then deploy `veyra-capture` only after scheduler readiness.
 5. Enable and verify `pg_cron` and `pg_net`, including the effective background-worker timeout, then schedule every 10 minutes.
 6. Run beside Make for 48 hours and compare completeness, duplicates, late plays and failures.
 7. Switch off Make capture only after the comparison is clean.
 
 Rollback: unschedule `veyra-capture` and keep or re-enable Make. Do not remove the capture lease table during rollback; it is coordination state and does not affect the existing Make writer.
 
-## Open before Spotify authorisation
-- No helper exists for the one-time Spotify authorisation.
-- Confirm the current Spotify developer-mode eligibility and Premium requirement before attempting setup. Without an eligible app and valid refresh token, the poller cannot be authorised and Make (or another source) must stay active.
+## Remaining operational checks
+- Verify worker-side decryption and refresh of the stored credential without exposing token material.
+- Configure a scheduler with a proven execution timeout and verify the actual schedule.
+- Existing Make capture remains active as the continuity path.
