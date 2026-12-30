@@ -538,7 +538,7 @@ test("capture budget stores fetched pages, records the gap, and leaves time for 
   assert.equal(r.status, "failed");
   assert.equal(r.metadata.error_code, "time_budget_exhausted");
   assert.equal(r.metadata.pages, 3);
-  assert.equal(r.inserted_count, 150);
+  assert.deepEqual([r.fetched_count, r.inserted_count, r.duplicate_count], [150, 148, 2]);
   assert.equal(w.state.cursor, item(199).played_at);
   assert.deepEqual([w.state.gaps.at(-1).after, w.state.gaps.at(-1).before], [previous, item(50).played_at]);
   assert.equal(w.runs.at(-1).status, "failed");
