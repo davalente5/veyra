@@ -1,3 +1,37 @@
+# Live verification update (2026-12-30, Nigeria time)
+
+This is the newest independently verified snapshot and supersedes older count/status statements below where they conflict.
+
+## Database and archive
+- Supabase project `FlowForge` (`vtgulubfqowbbsafpigh`) is `ACTIVE_HEALTHY`, PostgreSQL 17.
+- Exact live `listening_events` count: **263,525** = 263,511 `spotify_extended_history` + 14 `spotify_recently_played`.
+- Extended-history date range: 2022-04-25 17:51:30 UTC through 2026-12-27 23:13:14 UTC.
+- Recently-played observations: 14, all have `ms_played = NULL`; newest observation is 2026-12-29 21:20:51.887 UTC. Never infer durations from timestamp gaps.
+- Playlist registry: 1,527; snapshots: 53; snapshot items: 5,325.
+- One historical import batch is completed. `flowforge_sync_runs` remains empty (0 rows).
+- `flowforge_sync_state` records two captured recent-played events and most recently advanced at 2026-12-29 21:57:26 UTC. This is not equivalent to complete run-level monitoring.
+
+## Make capture verification
+- Team: `My Team` (team ID 3735073).
+- `FlowForge | Live Spotify Capture` (7632594) is active, scheduled hourly, with healthy Spotify and Supabase connections and zero incomplete executions.
+- Its trigger is `spotify:watchRecentlyPlayedTracks`, configured with limit 50. The trigger configuration does not expose a saved cursor in the returned module config; Make's internal polling cursor behaviour and overflow handling remain unverified.
+- The capture writes each event using a PostgREST upsert on `event_key`; do not assume a successful scheduled run proves a new event was inserted.
+- `FlowForge | Spotify Gap Backfill` (7635142) is active and on-demand. It fetches one page of up to 50 recently played records after a caller-supplied cursor and writes them through `ingest_spotify_recently_played`. It is production-write-capable and must not be exposed to agent toolboxes without explicit approval.
+- No Make MCP Toolbox exists yet. Keep the hourly poller out of any toolbox.
+
+## Supabase security check
+- All 13 inspected public tables have RLS enabled.
+- The 13 tables currently have zero RLS policies; Supabase classifies this as an INFO-level `rls_enabled_no_policy` notice.
+- A read-only check found no direct table grants to `anon`, `authenticated`, or `PUBLIC` on those public tables. This is consistent with a deliberately closed, service-role-only access design. Do not add broad policies, grants, or disable RLS to silence the informational notice.
+- Any future dashboard/agent access must be designed and tested against the actual server-side access path and least-privilege requirements.
+
+## Antigravity and integration handoff
+- Antigravity completed a real Veyra MCP handshake using `Authorization: Bearer <key>`; its test found `x-api-key` returned HTTP 401 while Bearer authentication returned HTTP 200.
+- It listed 17 Veyra tools and successfully called `veyra_health`. No production changes were made by that verification.
+- `docs/GEMINI_SETUP.md` was corrected on the Antigravity documentation branch to use Bearer authentication.
+- Spotify is connected to Make through a healthy existing OAuth connection. Antigravity does not inherit ChatGPT's Spotify connection. Recommended next integration is a restricted Make MCP Toolbox with narrow on-demand wrappers; do not expose the poller or gap backfill.
+- stats.fm identity remains the public profile `demavid` (`https://stats.fm/demavid`). Public API profile/stream checks should be read-only; no stats.fm private token or Spotify credential is needed for public profile data.
+
 # Current verified status update (2026-12-29 late evening)
 
 This section supersedes older status statements below where they conflict. Older notes are retained as project history.
