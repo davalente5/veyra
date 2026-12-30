@@ -70,7 +70,7 @@ The live FlowForge project currently has `supabase_vault`, but neither `pg_cron`
 
 If using `pg_cron` + `pg_net`, the request timeout must exceed the worker's 140-second overall deadline. The example uses 145 seconds. Current pg_net documentation describes a configurable `pg_net.max_timeout_ms` (600,000 ms by default in current versions); confirm the installed version and effective setting before enabling it. The connected project session reports `statement_timeout=120000ms`, so verify the background worker's effective timeout before relying on a 145-second request.
 
-A lower-friction alternative is a scheduled Make HTTP scenario with its HTTP module timeout set to at least 145 seconds (300 seconds is used by the legacy importer scenario). Do not invoke this worker through the 40-second MCP toolbox path. No replacement Make scenario has been created or configured.
+A Make alternative is viable only if the caller's runtime can wait at least 145 seconds. Make custom apps default to 40 seconds but can be configured up to 300 seconds; most standard modules have 40- or 60-second runtime limits. The existing Veyra Read-Only MCP toolbox is 40 seconds and is not suitable for this worker. The legacy importer HTTP module's 300-second timeout field is not proof that its platform runtime will wait 145 seconds. A dedicated long-timeout custom app or a tested pg_cron/pg_net caller is required; neither has been configured.
 
 ## Rollout and rollback
 Run beside Make for 48 hours and compare runs, then switch off Make live capture.
