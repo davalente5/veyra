@@ -262,3 +262,10 @@ test("database outage during insert keeps the cursor for the next run", async ()
   assert.equal(w.state.cursor, undefined);
   assert.equal((await w.run()).inserted_count, 4);
 });
+
+test("a window of only skipped items still advances the cursor", async () => {
+  const w = world();
+  w.plays = [{ played_at: item(1).played_at, track: { type: "episode", uri: "spotify:episode:e" } }];
+  const r = await w.run();
+  assert.deepEqual([r.status, r.inserted_count, w.state.cursor], ["completed", 0, item(1).played_at]);
+});

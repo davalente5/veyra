@@ -166,7 +166,10 @@ async function capture(ctx, db, state, m) {
   if (state.cursor && items.length >= PAGE && Date.parse(m.oldest) > Date.parse(state.cursor)) {
     m.gap = { after: state.cursor, before: m.oldest };
   }
-  if (!rows.length) return;
+  if (!rows.length) { // every item was deliberately skipped, so move past them
+    if (m.newest) state.cursor = m.newest;
+    return;
+  }
 
   // The imported history covers its whole range under other keys.
   const last = await db.get("History cutoff", `listening_events?select=played_at&source=eq.spotify_extended_history&order=played_at.desc&limit=1`);
