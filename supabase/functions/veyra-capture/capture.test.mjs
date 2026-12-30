@@ -10,7 +10,7 @@ const request = (secret = env.POLL_SECRET) => new Request("https://f.test", { me
 
 // In-memory Spotify + PostgREST with the two unique keys the real table has.
 function world() {
-  const w = { events: [], runs: [], state: null, legacyState: null, plays: [], clock: T0 + 10 * 3600_000, sleeps: [], calls: [], faults: [], validRefresh: "refresh-1", rotate: false, pageSize: 50, paging: false, lease: null, fencingToken: 0, acquireGate: null, expireAfterRecent: false, expireAfterInsert: false, window: Infinity };
+  const w = { events: [], runs: [], state: null, legacyState: null, plays: [], clock: T0 + 10 * 3600_000, sleeps: [], calls: [], faults: [], validRefresh: "refresh-1", rotate: false, pageSize: 50, paging: false, lease: null, fencingToken: 0, acquireGate: null, expireAfterRecent: false, expireAfterInsert: false, window: Infinity, recentLatencyMs: 0 };
   const json = (body, status = 200, headers) => new Response(body === null ? "" : JSON.stringify(body), { status, headers });
   w.fetch = async (url, init = {}) => {
     const u = new URL(url), method = init.method ?? "GET", table = u.pathname.split("/").pop();
@@ -34,6 +34,7 @@ function world() {
       const page = all.slice(0, w.pageSize);
       const next = w.paging && all.length > page.length ? `https://api.spotify.com/v1/me/player/recently-played?limit=50&before=${Date.parse(page.at(-1).played_at)}` : null;
       const response = json({ items: page, next });
+      w.clock += w.recentLatencyMs;
       if (w.expireAfterRecent) {
         w.lease.expiresAt = w.clock - 1;
         w.expireAfterRecent = false;
@@ -522,6 +523,26 @@ test("a full page of one-millisecond ties stores known plays but holds the curso
   assert.deepEqual([retry.status, retry.metadata.error_code, retry.inserted_count, w.events.length, w.state.cursor], [
     "failed", "timestamp_tie_overflow", 0, 52, previous,
   ]);
+});
+
+test("capture budget stores fetched pages, records the gap, and leaves time for final commits", async () => {
+  const w = world();
+  w.plays = range(0, 5);
+  await w.run();
+  const previous = w.state.cursor;
+  w.plays = range(0, 200);
+  w.paging = true;
+  w.window = 200;
+  w.recentLatencyMs = 30_000;
+  const r = await w.run();
+  assert.equal(r.status, "failed");
+  assert.equal(r.metadata.error_code, "time_budget_exhausted");
+  assert.equal(r.metadata.pages, 3);
+  assert.equal(r.inserted_count, 150);
+  assert.equal(w.state.cursor, item(199).played_at);
+  assert.deepEqual([w.state.gaps.at(-1).after, w.state.gaps.at(-1).before], [previous, item(50).played_at]);
+  assert.equal(w.runs.at(-1).status, "failed");
+  assert.equal(w.lease.expiresAt, w.clock);
 });
 
 test("one history gap does not stop all later capture", async () => {
