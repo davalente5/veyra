@@ -216,6 +216,9 @@ async function capture(ctx, db, state, m, lease) {
     if (baseline && !Number.isNaN(Date.parse(baseline))) state.cursor = new Date(baseline).toISOString();
   }
   const { items, pages, reachedCursor, tieOverflow, budgetExhausted } = await fetchRecent(ctx, db, state, lease);
+  // Stop bounding requests at the poll deadline so the already-fetched rows can
+  // still be stored and the durable state/run records can be committed.
+  ctx.captureDeadlineAt = null;
   m.fetched = items.length;
   m.pages = pages;
   const previous = state.cursor;
