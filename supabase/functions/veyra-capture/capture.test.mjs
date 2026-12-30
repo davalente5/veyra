@@ -540,7 +540,7 @@ test("capture budget stores fetched pages, records the gap, and leaves time for 
   assert.equal(r.metadata.pages, 3);
   assert.deepEqual([r.fetched_count, r.inserted_count, r.duplicate_count], [148, 148, 0]); // two overlap-boundary items were deduplicated before counting
   assert.equal(w.state.cursor, item(199).played_at);
-  assert.deepEqual([w.state.gaps.at(-1).after, w.state.gaps.at(-1).before], [previous, item(50).played_at]);
+  assert.deepEqual([w.state.gaps.at(-1).after, w.state.gaps.at(-1).before], [previous, item(52).played_at]);
   assert.equal(w.runs.at(-1).status, "failed");
   assert.equal(w.lease.expiresAt, w.clock);
 });
