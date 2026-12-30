@@ -272,7 +272,27 @@ async function storePlays(db, items, m, lease, previousCursor) {
   await renewLease(db, lease);
   const last = await db.get("History cutoff", `listening_events?select=played_at&source=eq.spotify_extended_history&order=played_at.desc&limit=1`);
   const cutoff = last?.[0] ? Date.parse(last[0].played_at) : 0;
-  const recent = rows.filter(r => Date.parse(r.played_at) > cutoff);
+  let archiveBoundaryUris = new Set();
+  if (cutoff > 0) {
+    const cutoffSecond = Math.floor(cutoff / 1000) * 1000;
+    const hasBoundaryCandidates = rows.some(r => Math.floor(Date.parse(r.played_at) / 1000) === Math.floor(cutoff / 1000));
+    if (hasBoundaryCandidates) {
+      const start = new Date(cutoffSecond).toISOString();
+      const end = new Date(cutoffSecond + 999).toISOString();
+      const boundaryRows = await db.get(
+        "Archive cutoff-second plays",
+        `listening_events?select=track_uri&source=eq.spotify_extended_history&played_at=gte.${encodeURIComponent(start)}&played_at=lte.${encodeURIComponent(end)}&limit=1000`,
+      );
+      archiveBoundaryUris = new Set((boundaryRows ?? []).map(r => r.track_uri).filter(Boolean));
+    }
+  }
+  const recent = rows.filter(r => {
+    const playedAt = Date.parse(r.played_at);
+    if (cutoff === 0) return true;
+    if (Math.floor(playedAt / 1000) === Math.floor(cutoff / 1000))
+      return !archiveBoundaryUris.has(r.track_uri);
+    return playedAt > cutoff;
+  });
   m.before_cutoff = rows.length - recent.length;
   if (!recent.length) return;
 
