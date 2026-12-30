@@ -163,7 +163,7 @@ async function fetchRecent(ctx, db, state, lease) {
       // A full page containing only one timestamp cannot prove that all plays at
       // that instant were returned: the exclusive timestamp cursor has no offset.
       if (page.length === PAGE && validTimes.length === PAGE && validTimes.every(t => t === oldest))
-        throw new CaptureError("timestamp_tie_overflow", "A full Spotify page contains only one timestamp; completeness of tied plays cannot be established, so the cursor is held");
+        return { items, pages, reachedCursor, tieOverflow: true };
       url = fallback;
       fallback = null;
       continue;
@@ -187,7 +187,7 @@ async function fetchRecent(ctx, db, state, lease) {
       url = overlap.href;
     }
   }
-  return { items, pages, reachedCursor };
+  return { items, pages, reachedCursor, tieOverflow: false };
 }
 
 async function capture(ctx, db, state, m, lease) {
@@ -197,10 +197,10 @@ async function capture(ctx, db, state, m, lease) {
     const baseline = legacy?.[0]?.state_value?.last_played_at;
     if (baseline && !Number.isNaN(Date.parse(baseline))) state.cursor = new Date(baseline).toISOString();
   }
-  const { items, pages, reachedCursor } = await fetchRecent(ctx, db, state, lease);
+  const { items, pages, reachedCursor, tieOverflow } = await fetchRecent(ctx, db, state, lease);
   m.fetched = items.length;
   m.pages = pages;
-  if (!reachedCursor) {
+  if (!reachedCursor && !tieOverflow) {
     const oldest = items.map(i => Date.parse(i.played_at)).filter(n => !Number.isNaN(n));
     m.gap = { after: state.cursor, before: oldest.length ? new Date(Math.min(...oldest)).toISOString() : null };
     throw new CaptureError("history_gap", "Spotify's available window did not reach the previous checkpoint; cursor held");
@@ -218,6 +218,7 @@ async function capture(ctx, db, state, m, lease) {
     m.newest = new Date(Math.max(...times)).toISOString();
   }
   if (!rows.length) { // every item was deliberately skipped, so move past them
+    if (tieOverflow) throw new CaptureError("timestamp_tie_overflow", "A full Spotify page contains only one timestamp; known plays were processed but completeness cannot be established, so the cursor is held");
     if (m.newest && (!state.cursor || Date.parse(m.newest) > Date.parse(state.cursor))) state.cursor = m.newest;
     return;
   }
@@ -228,7 +229,11 @@ async function capture(ctx, db, state, m, lease) {
   const cutoff = last?.[0] ? Date.parse(last[0].played_at) : 0;
   const recent = rows.filter(r => Date.parse(r.played_at) > cutoff);
   m.before_cutoff = rows.length - recent.length;
-  if (!recent.length) { if (m.newest && (!state.cursor || Date.parse(m.newest) > Date.parse(state.cursor))) state.cursor = m.newest; return; }
+  if (!recent.length) {
+    if (tieOverflow) throw new CaptureError("timestamp_tie_overflow", "A full Spotify page contains only one timestamp; known plays were processed but completeness cannot be established, so the cursor is held");
+    if (m.newest && (!state.cursor || Date.parse(m.newest) > Date.parse(state.cursor))) state.cursor = m.newest;
+    return;
+  }
 
   // Match on instant + track, because Make and the backfill RPC may format the same time differently.
   const range = `played_at=gte.${encodeURIComponent(recent[0].played_at)}&played_at=lte.${encodeURIComponent(recent.at(-1).played_at)}`;
@@ -260,6 +265,7 @@ async function capture(ctx, db, state, m, lease) {
     }
   }
   if (m.failed) throw new CaptureError("insert_failed", `${m.failed} row(s) rejected by the database`);
+  if (tieOverflow) throw new CaptureError("timestamp_tie_overflow", "A full Spotify page contains only one timestamp; known plays were processed but completeness cannot be established, so the cursor is held");
   if (m.newest && (!state.cursor || Date.parse(m.newest) > Date.parse(state.cursor))) state.cursor = m.newest; // only after everything is stored
 }
 
