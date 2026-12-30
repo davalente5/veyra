@@ -1,36 +1,64 @@
-# Live verification update (2026-12-30, Nigeria time)
+# Live verification update (2026-12-30, 13:53 WAT)
 
-This is the newest independently verified snapshot and supersedes older count/status statements below where they conflict.
+This is the newest read-only verification snapshot. It supersedes older status statements below where they conflict. No production schema, data, Make scenario, credentials, or deployment was changed during this audit.
 
 ## Database and archive
-- Supabase project `FlowForge` (`vtgulubfqowbbsafpigh`) is `ACTIVE_HEALTHY`, PostgreSQL 17.
-- Exact live `listening_events` count: **263,525** = 263,511 `spotify_extended_history` + 14 `spotify_recently_played`.
+
+- Supabase project `FlowForge` (`vtgulubfqowbbsafpigh`) is `ACTIVE_HEALTHY`, PostgreSQL 17.12.
+- Exact live `listening_events` count: **263,541** = 263,511 `spotify_extended_history` + 30 `spotify_recently_played`.
 - Extended-history date range: 2022-04-25 17:51:30 UTC through 2026-12-27 23:13:14 UTC.
-- Recently-played observations: 14, all have `ms_played = NULL`; newest observation is 2026-12-29 21:20:51.887 UTC. Never infer durations from timestamp gaps.
-- Playlist registry: 1,527; snapshots: 53; snapshot items: 5,325.
-- One historical import batch is completed. `flowforge_sync_runs` remains empty (0 rows).
-- `flowforge_sync_state` records two captured recent-played events and most recently advanced at 2026-12-29 21:57:26 UTC. This is not equivalent to complete run-level monitoring.
+- All 30 recent-played observations have `ms_played = NULL`. Their stored range is 2026-12-28 13:18:23.795 UTC through 2026-12-30 06:53:18.273 UTC. These are playback observations, not confirmed completed streams; durations remain unknown.
+- The canonical Dropbox archive `/Veyra/flowforge_historical_import.csv` is present (66,768,339 bytes). Its import batch is `completed`: 263,511 expected/imported, zero duplicates.
+- Playlist registry: 1,527. Completed snapshots: 53, containing 5,325 items. Snapshot chunk records: 58.
+- `flowforge_sync_runs` has **0 rows**. Successful Make runs therefore are not represented in the database's run log.
+- `flowforge_sync_state` currently stores a checkpoint equal to the maximum `played_at` among the 30 recently-played rows. This is a point-in-time match, not proof of monotonicity: the deployed trigger still assigns `NEW.played_at` on every insert and can move the checkpoint backwards when an older event arrives late. Draft PR #12 addresses this; its migration is not applied.
 
-## Make capture verification
-- Team: `My Team` (team ID 3735073).
-- `FlowForge | Live Spotify Capture` (7632594) is active, scheduled hourly, with healthy Spotify and Supabase connections and zero incomplete executions.
-- Its trigger is `spotify:watchRecentlyPlayedTracks`, configured with limit 50. The trigger configuration does not expose a saved cursor in the returned module config; Make's internal polling cursor behaviour and overflow handling remain unverified.
-- The capture writes each event using a PostgREST upsert on `event_key`; do not assume a successful scheduled run proves a new event was inserted.
-- `FlowForge | Spotify Gap Backfill` (7635142) is active and on-demand. It fetches one page of up to 50 recently played records after a caller-supplied cursor and writes them through `ingest_spotify_recently_played`. It is production-write-capable and must not be exposed to agent toolboxes without explicit approval.
-- No Make MCP Toolbox exists yet. Keep the hourly poller out of any toolbox.
+## Make capture and MCP toolbox
 
-## Supabase security check
-- All 13 inspected public tables have RLS enabled.
-- The 13 tables currently have zero RLS policies; Supabase classifies this as an INFO-level `rls_enabled_no_policy` notice.
-- A read-only check found no direct table grants to `anon`, `authenticated`, or `PUBLIC` on those public tables. This is consistent with a deliberately closed, service-role-only access design. Do not add broad policies, grants, or disable RLS to silence the informational notice.
-- Any future dashboard/agent access must be designed and tested against the actual server-side access path and least-privilege requirements.
+- Team: `My Team` (3735073).
+- Live scenario `FlowForge | Live Spotify Capture` (7632594) is active, configured for hourly polling, trigger limit 50, and healthy Spotify/Supabase connections. It has zero incomplete executions.
+- The trigger is `spotify:watchRecentlyPlayedTracks`; its returned configuration contains no explicit saved cursor. Make's internal polling cursor and overflow handling remain unverified.
+- The second module sends a separate Supabase POST for each play, upserting on `event_key`. The latest three successful scheduled executions consumed 9, 6, and 3 credits respectively (at 04:57, 05:57, and 06:57 UTC on 30 Dec). The latest recorded run is 06:57 UTC (07:57 WAT); the next scheduled execution is 12:57 UTC (13:57 WAT). The available run history does not prove uninterrupted hourly capture.
+- Spotify's official Recently Played endpoint allows at most 50 items per response, uses exclusive `after`/`before` cursors, and does not support podcast episodes: https://developer.spotify.com/personal/documentation/web-api/reference/get-recently-played
+- The proposed bulk-capture PR #11 is **not safe to import** as written: it hard-codes a fixed `after` timestamp and relies on sorting to work around the non-monotonic trigger. The fixed cursor can strand older plays after the 50-item window is exceeded; sorting cannot protect against a late older insert. Keep it draft.
+- The existing on-demand gap-backfill scenario (7635142) is production-write-capable. Do not expose it to agent toolboxes or run it without a separately approved backfill plan.
+- A Make MCP toolbox now exists: `Veyra Read-Only` (toolbox 10592). It contains one active on-demand Spotify API wrapper (scenario 7652751), configured for GET only and annotated read-only. No toolbox API keys exist yet, and no external MCP-client connections are registered. Create a key in Make's UI (MCP Toolboxes → Veyra Read-Only → Keys → Add), store it securely, then connect the generated server URL to the chosen MCP client. Do not expose the hourly poller or gap backfill.
 
-## Antigravity and integration handoff
-- Antigravity completed a real Veyra MCP handshake using `Authorization: Bearer <key>`; its test found `x-api-key` returned HTTP 401 while Bearer authentication returned HTTP 200.
-- It listed 17 Veyra tools and successfully called `veyra_health`. No production changes were made by that verification.
-- `docs/GEMINI_SETUP.md` was corrected on the Antigravity documentation branch to use Bearer authentication.
-- Spotify is connected to Make through a healthy existing OAuth connection. Antigravity does not inherit ChatGPT's Spotify connection. Recommended next integration is a restricted Make MCP Toolbox with narrow on-demand wrappers; do not expose the poller or gap backfill.
-- stats.fm identity remains the public profile `demavid` (`https://stats.fm/demavid`). Public API profile/stream checks should be read-only; no stats.fm private token or Spotify credential is needed for public profile data.
+## Veyra MCP and source control
+
+- Supabase Edge Functions: `veyra-mcp` ACTIVE v6, `veyra-import-extended-history` ACTIVE v4, and `veyra-claude-bridge` ACTIVE v1. There is **no deployed `veyra-capture` function**.
+- The deployed `veyra-mcp` source is 35,243 characters and matches the source on PR #1's branch byte-for-byte. GitHub `main` contains a 21,501-character older version and does not match the deployment.
+- PR #1 (source reconciliation) is open, draft, unmerged. PR #2 (Antigravity handoff) is also open, draft, unmerged. Antigravity's authenticated MCP handshake and `veyra_health` call were reported as successful using `Authorization: Bearer <key>`; never put the plaintext key in GitHub or logs.
+- Make toolbox and Veyra MCP are separate integrations: the former exposes one GET-only Spotify API wrapper; the latter exposes Veyra's read-only archive/analytics tools and bounded task-queue tools.
+
+## Security and diagnostics
+
+- All 13 inspected public tables have RLS enabled and zero policies. Supabase reports 13 INFO-level `rls_enabled_no_policy` notices. A read-only privilege check found no direct grants to `anon`, `authenticated`, or `PUBLIC`; health and performance advisors returned no findings. This is a deliberately restrictive service-role-only design. Do not add broad policies, grants, or disable RLS to silence the informational notices.
+- Do not expose the service-role key, weaken RLS, or return raw `raw_event` payloads to browser clients.
+
+## Capture reliability pull requests
+
+- PR #8 (durable lease/fencing), PR #9 (timestamp-tie pagination), and PR #10 (gap/late-play handling) are stacked draft PRs. Their latest observed GitHub Actions capture-test runs passed, but none is deployed. PR #8's PostgreSQL lease rehearsal passed on its current head.
+- PR #12 (monotonic sync checkpoint) is an independent draft PR. Its PostgreSQL 17 regression workflow passed on its current head. Its migration still requires independent review against the live function, grants, trigger, and schema, followed by explicit owner approval before applying.
+- PR #11 (bulk Make capture) remains draft and should not be imported until its fixed-cursor and checkpoint design is replaced.
+- PR #8–#10 must be reviewed as a dependency stack, not merged as unrelated changes. The Spotify poller cannot recover events Spotify no longer returns; any recorded gap needs a separate, explicit reconciliation source/plan.
+
+## Dashboard and connected build platforms
+
+- Floot project `Veyra` (`b3736c9d-de92-43f2-ae07-0e9ed4415cbb`) exists. Its daily 100-action build limit was reached; the reported reset is 2026-12-30 16:00 UTC (17:00 WAT). File/resource inspection is blocked until then. Do not upgrade or spend money just to bypass this.
+- Lovable project `Veyra` (`e9eebbcf-5fbd-42af-8085-2a5fb761be8f`) is unpublished and `needs_attention: out_of_credits`. Inspection of its current commit found the root route is still the generated blank-page placeholder; the plan describes a secure read-only dashboard, but that dashboard is not yet implemented in this Lovable project. Its browser Supabase client uses only the publishable key; no service-role key was found in the inspected source files. Treat Lovable as a scaffold, not a working production dashboard.
+- No Veyra project was found in the connected Vercel account or Replit apps.
+- Dropbox `/Veyra` currently lists the canonical CSV only; the previously referenced handoff Markdown file was not found in that folder.
+
+## Next priorities
+
+1. Independently review PR #12 and the deployed trigger, then request explicit approval before applying its migration.
+2. Review PR #8–#10 together, including their PostgreSQL migration rehearsal, timestamp ties, gap bookkeeping, late-event reconciliation, and refresh-token rotation. Do not deploy or cut over without approval.
+3. Replace per-play Make operations with a tested, bounded bulk/capture design that uses a durable cursor, overlap and idempotency, gap records, and a monotonic checkpoint. Do not import PR #11 as written.
+4. Add real run-level observability and alerting; the current `flowforge_sync_runs` table is empty.
+5. Reconcile stats.fm definitions and coverage against Veyra without copying inferred durations or duplicating archive events.
+6. Establish an independent backup and perform a restore rehearsal without overwriting the canonical Dropbox archive.
+7. Resume Floot inspection after its daily reset and finish one private, owner-authenticated dashboard on the existing Supabase project. Keep Lovable unpublished unless it is deliberately selected as the sole dashboard platform.
 
 # Current verified status update (2026-12-29 late evening)
 
