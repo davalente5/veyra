@@ -81,6 +81,11 @@ then: `PGRST_URL=http://127.0.0.1:3000 SERVICE_JWT=<local jwt> node supabase/fun
 follows `next`, it asks for `before = oldest + 1` so the boundary timestamp is returned again, and
 drops the repeats. If that returns nothing new, it follows Spotify's own `next` URL.
 
+If an overlap returns a full page (50) containing only the same timestamp and no new
+plays, the poller fails closed with `timestamp_tie_overflow` and holds the cursor.
+The API exposes no offset or secondary tie-break cursor, so it cannot safely prove
+whether additional plays at that exact millisecond were omitted.
+
 Not covered, and not verifiable from the documentation:
 
 - more plays at one timestamp than fit on a page (50);
