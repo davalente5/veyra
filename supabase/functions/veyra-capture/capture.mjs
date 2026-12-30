@@ -7,6 +7,7 @@ const API = "https://api.spotify.com/v1/me/player/recently-played";
 const TOKEN_URL = "https://accounts.spotify.com/api/token";
 const PAGE = 50;
 const MAX_PAGES = 5;
+const CAPTURE_BUDGET_MS = 90_000; // reserve at least 60 s of the Edge Function wall-clock limit for final commits/cleanup
 const ATTEMPTS = 3;
 const SHORT_WAIT_S = 10; // longer Retry-After values are deferred to a later run
 const STALE_MS = 5 * 60_000;
@@ -40,7 +41,10 @@ async function request(ctx, label, url, init = {}, { attempts = ATTEMPTS } = {})
   for (let n = 1; ; n++) {
     let res;
     try {
-      res = await ctx.fetch(url, { ...init, signal: AbortSignal.timeout(ctx.timeoutMs) });
+      const remaining = ctx.captureDeadlineAt == null ? ctx.timeoutMs : ctx.captureDeadlineAt - ctx.now();
+      if (remaining <= 0) throw new CaptureError("time_budget_exhausted", `${label}: capture execution budget exhausted`);
+      const timeoutMs = Math.max(1, Math.min(ctx.timeoutMs, remaining));
+      res = await ctx.fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
       const text = await res.text();
       let body = null;
       try { body = text ? JSON.parse(text) : null; } catch { if (res.ok) throw new CaptureError("bad_response", `${label}: invalid JSON`); }
@@ -57,7 +61,10 @@ async function request(ctx, label, url, init = {}, { attempts = ATTEMPTS } = {})
     } catch (e) {
       if (e instanceof CaptureError) throw e;
       if (n >= attempts) throw new CaptureError("network", `${label}: network error or timeout`);
-      await ctx.sleep(500 * 2 ** n);
+      const backoff = 500 * 2 ** n;
+      if (ctx.captureDeadlineAt != null && ctx.captureDeadlineAt - ctx.now() <= backoff)
+        throw new CaptureError("time_budget_exhausted", `${label}: capture execution budget exhausted`);
+      await ctx.sleep(backoff);
     }
   }
 }
@@ -136,6 +143,7 @@ async function accessToken(ctx, db, state, lease) {
 async function fetchRecent(ctx, db, state, lease) {
   let token = await accessToken(ctx, db, state, lease);
   let refreshed = false;
+  let budgetExhausted = false;
   const items = [];
   const since = state.cursor ? Date.parse(state.cursor) : null;
   let url = `${API}?limit=${PAGE}`, pages = 0;
@@ -144,11 +152,19 @@ async function fetchRecent(ctx, db, state, lease) {
   const playKey = i => `${i?.played_at}|${i?.track?.uri}`;
   let reachedCursor = since === null;
   while (url && pages < MAX_PAGES) {
+    if (ctx.captureDeadlineAt != null && ctx.captureDeadlineAt <= ctx.now()) {
+      budgetExhausted = true;
+      break;
+    }
     let data;
     try {
       await renewLease(db, lease);
       data = await request(ctx, "Spotify recently-played", url, { headers: { authorization: `Bearer ${token}` } });
     } catch (e) {
+      if (e.code === "time_budget_exhausted") {
+        budgetExhausted = true;
+        break;
+      }
       if (e.status !== 401 || refreshed) throw e;
       refreshed = true;
       token = await accessToken(ctx, db, state, lease);
@@ -187,7 +203,7 @@ async function fetchRecent(ctx, db, state, lease) {
       url = overlap.href;
     }
   }
-  return { items, pages, reachedCursor, tieOverflow: false };
+  return { items, pages, reachedCursor, tieOverflow: false, budgetExhausted };
 }
 
 async function capture(ctx, db, state, m, lease) {
@@ -199,7 +215,7 @@ async function capture(ctx, db, state, m, lease) {
     const baseline = latest?.[0]?.played_at;
     if (baseline && !Number.isNaN(Date.parse(baseline))) state.cursor = new Date(baseline).toISOString();
   }
-  const { items, pages, reachedCursor, tieOverflow } = await fetchRecent(ctx, db, state, lease);
+  const { items, pages, reachedCursor, tieOverflow, budgetExhausted } = await fetchRecent(ctx, db, state, lease);
   m.fetched = items.length;
   m.pages = pages;
   const previous = state.cursor;
@@ -209,14 +225,20 @@ async function capture(ctx, db, state, m, lease) {
   }
   await storePlays(db, items, m, lease, previous);
   if (tieOverflow) throw new CaptureError("timestamp_tie_overflow", "A full Spotify page contains only one timestamp; known plays were processed but completeness cannot be established, so the cursor is held");
+  if (budgetExhausted && reachedCursor)
+    throw new CaptureError("time_budget_exhausted", "Capture budget exhausted at the checkpoint boundary; cursor held for an idempotent retry");
   // Only reached once everything fetched is stored.
   if (m.newest && (!state.cursor || Date.parse(m.newest) > Date.parse(state.cursor))) state.cursor = m.newest;
   if (m.gap) {
     // Keep what Spotify still has and remember the hole, so later runs carry on.
     // Holding the cursor instead would fail every run from here on and lose more.
     if (state.cursor !== previous) state.gaps = [...(state.gaps ?? []), { ...m.gap, detected_at: new Date(ctx.now()).toISOString() }];
-    throw new CaptureError("history_gap", "Spotify's available window did not reach the previous checkpoint; available plays stored and gap recorded");
+    throw new CaptureError(budgetExhausted ? "time_budget_exhausted" : "history_gap", budgetExhausted
+      ? "Capture budget exhausted before the prior checkpoint; available plays stored and the unprocessed interval recorded"
+      : "Spotify's available window did not reach the previous checkpoint; available plays stored and gap recorded");
   }
+  if (budgetExhausted)
+    throw new CaptureError("time_budget_exhausted", "Capture budget exhausted; available plays stored and the cursor advanced");
 }
 
 async function storePlays(db, items, m, lease, previousCursor) {
@@ -308,14 +330,19 @@ export async function handle(req, env, deps = {}) {
 
       const [run] = await db.startRun({ source: SOURCE, status: "running", started_at: iso(started), metadata: { runner: RUNNER } });
       let status = "completed", error = null, code = null;
+      ctx.captureDeadlineAt = ctx.now() + CAPTURE_BUDGET_MS;
       try {
         await capture(ctx, db, state, m, lease);
         delete state.blocked_until;
       } catch (e) {
+        ctx.captureDeadlineAt = null;
         status = "failed";
         code = e instanceof CaptureError ? e.code : "internal";
         error = e instanceof CaptureError ? e.message : "internal error";
         if (e.retryAfter) state.blocked_until = iso(ctx.now() + e.retryAfter * 1000);
+      } finally {
+        // The state/run commits and lease release get their own reserved time budget.
+        ctx.captureDeadlineAt = null;
       }
       if (status === "completed") state.last_success = iso(ctx.now());
 
