@@ -77,7 +77,7 @@ Run beside Make for 48 hours and compare runs, then switch off Make live capture
 Rollback: `select cron.unschedule('veyra-capture');` and re-enable Make.
 
 ## Before relying on it
-Run against local PostgREST 12.2.8 and Postgres 16, but never against real Spotify or FlowForge.
+Run against local PostgREST 12.2.8 and PostgreSQL 17, matching the production major version, but never against real Spotify or FlowForge.
 Rows it writes carry `raw_event->>'captured_by' = 'veyra-capture'`, so they can be audited. Check the first runs by hand.
 
 ## Local rehearsal (no cloud access)
