@@ -10,6 +10,7 @@ on:
     branches:
       - "fix/capture-gap-checkpoint"
       - "fix/gap-recovery-late-plays"
+      - "fix/capture-execution-budget-v3"
     paths:
       - "supabase/functions/veyra-capture/**"
       - "docs/CAPTURE_POLLER.md"
