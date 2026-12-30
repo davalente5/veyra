@@ -6,11 +6,14 @@ on:
       - "supabase/functions/veyra-capture/**"
       - "docs/CAPTURE_POLLER.md"
       - ".github/workflows/veyra-capture-tests.yml"
+      - "supabase/functions/veyra-spotify-oauth/**"
+      - "supabase/migrations/*spotify_oauth_credentials.sql"
   push:
     branches:
       - "fix/capture-gap-checkpoint"
       - "fix/gap-recovery-late-plays"
       - "fix/capture-execution-budget-v3"
+      - "release/capture-v1"
     paths:
       - "supabase/functions/veyra-capture/**"
       - "docs/CAPTURE_POLLER.md"
