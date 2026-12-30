@@ -1,6 +1,11 @@
 name: Generate capture lease migration skeleton
 
 on:
+  pull_request:
+    branches:
+      - "test/capture-lease-harness"
+    paths:
+      - ".github/workflows/generate-capture-migration.yml"
   push:
     branches:
       - "integrate/capture-lease"
