@@ -166,7 +166,7 @@ test("plays covered by the imported history are skipped", async () => {
   assert.deepEqual([r.inserted_count, r.metadata.before_cutoff], [2, 3]);
 });
 
-test("holds the cursor when the previous checkpoint is outside Spotify's 50-play window", async () => {
+test("stores what is available and records the gap when the checkpoint is outside the window", async () => {
   const w = world();
   w.plays = range(0, 10); await w.run();
   const previous = w.state.cursor;
@@ -175,8 +175,9 @@ test("holds the cursor when the previous checkpoint is outside Spotify's 50-play
   assert.equal(r.status, "failed");
   assert.equal(r.metadata.error_code, "history_gap");
   assert.equal(r.metadata.pages, 1);
-  assert.equal(r.inserted_count, 0);
-  assert.equal(w.state.cursor, previous);
+  assert.equal(r.inserted_count, 50);
+  assert.equal(w.state.cursor, item(89).played_at);
+  assert.equal(w.state.gaps[0].after, previous);
   assert.deepEqual(r.metadata.gap, { after: item(9).played_at, before: item(40).played_at });
 });
 
@@ -188,7 +189,7 @@ test("short page without next is a gap, not proof that the checkpoint was reache
   w.plays = range(0, 30);
   const r = await w.run();
   assert.equal(r.metadata.error_code, "history_gap");
-  assert.equal(w.state.cursor, previous);
+  assert.equal(w.state.gaps[0].after, previous);
 });
 
 test("first Veyra run migrates the existing Make last_played_at checkpoint", async () => {
@@ -198,10 +199,12 @@ test("first Veyra run migrates the existing Make last_played_at checkpoint", asy
   w.plays = range(0, 10);
   const r = await w.run();
   assert.equal(r.status, "completed");
-  assert.equal(r.inserted_count, 7);
+  assert.equal(r.inserted_count, 9); // 7 new, plus 2 older ones storage did not have
+  assert.equal(r.metadata.late, 2);
   assert.equal(r.duplicate_count, 1);
   assert.equal(w.state.cursor, item(9).played_at);
   assert.ok(w.events.filter(e => Date.parse(e.played_at) > Date.parse(item(2).played_at)).length === 7);
+  assert.equal(w.events.length, 10);
 });
 
 test("keeps a different track at the exact checkpoint timestamp", async () => {
@@ -424,7 +427,8 @@ test("the page overlap never turns an unreachable checkpoint into success", asyn
   w.paging = true; w.window = 50;
   w.plays = range(0, 90);
   const r = await w.run();
-  assert.deepEqual([r.metadata.error_code, r.inserted_count, w.state.cursor], ["history_gap", 0, previous]);
+  assert.deepEqual([r.metadata.error_code, r.inserted_count, w.state.cursor], ["history_gap", 50, item(89).played_at]);
+  assert.equal(w.state.gaps[0].after, previous);
 });
 
 test("lease lost after insert: cursor held, next run deduplicates and advances", async () => {
@@ -498,4 +502,39 @@ test("a full page of one-millisecond ties fails closed instead of silently losin
   assert.deepEqual([r.status, r.metadata.error_code, r.inserted_count, w.state.cursor], [
     "failed", "timestamp_tie_overflow", 0, previous,
   ]);
+});
+
+test("one history gap does not stop all later capture", async () => {
+  const w = world();
+  w.window = 50;
+  w.plays = range(0, 10); await w.run();
+  const before = w.state.cursor;
+  w.plays = range(0, 90);
+  const gap = await w.run();
+  assert.deepEqual([gap.status, gap.metadata.error_code, gap.inserted_count, w.state.cursor], ["failed", "history_gap", 50, item(89).played_at]);
+  assert.deepEqual(w.state.gaps.map(g => [g.after, g.before]), [[before, item(40).played_at]]);
+  w.plays = range(0, 95);
+  const next = await w.run();
+  assert.deepEqual([next.status, next.inserted_count, w.state.gaps.length], ["completed", 5, 1]);
+});
+
+test("a gap is not recorded or skipped if storing its plays fails", async () => {
+  const w = world();
+  w.window = 50;
+  w.plays = range(0, 10); await w.run();
+  const previous = w.state.cursor;
+  w.plays = range(0, 90);
+  w.faults.push({ name: "POST listening_events", times: 3, status: 503 });
+  await w.run();
+  assert.deepEqual([w.state.cursor, w.state.gaps], [previous, undefined]);
+});
+
+test("a play that appears late, older than the cursor, is captured exactly once", async () => {
+  const w = world();
+  w.plays = [item(0), item(1), item(3), item(4)]; await w.run();
+  w.plays = range(0, 5); // item 2 shows up after the cursor has passed it
+  const r = await w.run();
+  assert.deepEqual([r.status, r.inserted_count, r.duplicate_count, r.metadata.late, w.state.cursor], ["completed", 1, 1, 1, item(4).played_at]);
+  const again = await w.run();
+  assert.deepEqual([again.inserted_count, again.metadata.late, w.events.length], [0, 0, 5]);
 });

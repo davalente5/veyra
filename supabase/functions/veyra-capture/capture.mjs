@@ -200,35 +200,50 @@ async function capture(ctx, db, state, m, lease) {
   const { items, pages, reachedCursor } = await fetchRecent(ctx, db, state, lease);
   m.fetched = items.length;
   m.pages = pages;
+  const previous = state.cursor;
   if (!reachedCursor) {
     const oldest = items.map(i => Date.parse(i.played_at)).filter(n => !Number.isNaN(n));
-    m.gap = { after: state.cursor, before: oldest.length ? new Date(Math.min(...oldest)).toISOString() : null };
-    throw new CaptureError("history_gap", "Spotify's available window did not reach the previous checkpoint; cursor held");
+    m.gap = { after: previous, before: oldest.length ? new Date(Math.min(...oldest)).toISOString() : null };
   }
+  await storePlays(db, items, previous, m, lease);
+  // Only reached once everything fetched is stored.
+  if (m.newest && (!state.cursor || Date.parse(m.newest) > Date.parse(state.cursor))) state.cursor = m.newest;
+  if (m.gap) {
+    // Keep what Spotify still has and remember the hole, so later runs carry on.
+    // Holding the cursor instead would fail every run from here on and lose more.
+    if (state.cursor !== previous) state.gaps = [...(state.gaps ?? []), { ...m.gap, detected_at: new Date(ctx.now()).toISOString() }];
+    throw new CaptureError("history_gap", "Spotify's available window did not reach the previous checkpoint; available plays stored and gap recorded");
+  }
+}
+
+async function storePlays(db, items, previous, m, lease) {
   // Reprocess the boundary timestamp: another track can share that exact instant.
   // Existing-event checks and database unique keys discard the already-stored boundary play.
-  const candidates = state.cursor ? items.filter(i => Date.parse(i.played_at) >= Date.parse(state.cursor)) : items;
-  const { rows, invalid, unsupported } = normalise(candidates);
+  const since = previous ? Date.parse(previous) : null;
+  const candidates = since === null ? items : items.filter(i => Date.parse(i.played_at) >= since);
+  // Spotify may list a play after the cursor has passed its timestamp (offline sync),
+  // so older items are also checked against storage. They only count if inserted.
+  const late = since === null ? [] : normalise(items.filter(i => Date.parse(i.played_at) < since)).rows;
+  const isLate = r => since !== null && Date.parse(r.played_at) < since;
+  const { rows: current, invalid, unsupported } = normalise(candidates);
+  const rows = [...late, ...current]; // both sorted, and every late row is older
   m.invalid = invalid;
   m.unsupported = unsupported;
-  m.duplicate = candidates.length - invalid - unsupported - rows.length;
+  m.duplicate = candidates.length - invalid - unsupported - current.length;
   const times = items.map(i => Date.parse(i.played_at)).filter(n => !Number.isNaN(n));
   if (times.length) {
     m.oldest = new Date(Math.min(...times)).toISOString();
     m.newest = new Date(Math.max(...times)).toISOString();
   }
-  if (!rows.length) { // every item was deliberately skipped, so move past them
-    if (m.newest && (!state.cursor || Date.parse(m.newest) > Date.parse(state.cursor))) state.cursor = m.newest;
-    return;
-  }
+  if (!rows.length) return; // every item was deliberately skipped
 
   // The imported history covers its whole range under other keys.
   await renewLease(db, lease);
   const last = await db.get("History cutoff", `listening_events?select=played_at&source=eq.spotify_extended_history&order=played_at.desc&limit=1`);
   const cutoff = last?.[0] ? Date.parse(last[0].played_at) : 0;
   const recent = rows.filter(r => Date.parse(r.played_at) > cutoff);
-  m.before_cutoff = rows.length - recent.length;
-  if (!recent.length) { if (m.newest && (!state.cursor || Date.parse(m.newest) > Date.parse(state.cursor))) state.cursor = m.newest; return; }
+  m.before_cutoff = current.filter(r => Date.parse(r.played_at) <= cutoff).length;
+  if (!recent.length) return;
 
   // Match on instant + track, because Make and the backfill RPC may format the same time differently.
   const range = `played_at=gte.${encodeURIComponent(recent[0].played_at)}&played_at=lte.${encodeURIComponent(recent.at(-1).played_at)}`;
@@ -236,13 +251,14 @@ async function capture(ctx, db, state, m, lease) {
   const stored = await db.get("Existing plays", `listening_events?select=played_at,track_uri&source=eq.${SOURCE}&${range}&limit=1000`);
   const seen = new Set((stored ?? []).map(r => `${Date.parse(r.played_at)}|${r.track_uri}`));
   const fresh = recent.filter(r => !seen.has(`${Date.parse(r.played_at)}|${r.track_uri}`));
-  m.duplicate += recent.length - fresh.length;
+  m.duplicate += recent.filter(r => !isLate(r)).length - fresh.filter(r => !isLate(r)).length;
 
   if (fresh.length) {
     await renewLease(db, lease);
     try {
       const done = await db.insertEvents(fresh);
       m.inserted = done.length;
+      m.late = done.filter(isLate).length;
       m.duplicate += fresh.length - done.length;
     } catch (e) {
       if (!(e.status >= 400 && e.status < 500)) throw e;
@@ -251,6 +267,7 @@ async function capture(ctx, db, state, m, lease) {
         try {
           const done = await db.insertEvents([row]);
           m.inserted += done.length;
+          m.late += done.filter(isLate).length;
           m.duplicate += 1 - done.length;
         } catch (rowError) {
           if (rowError.status === 409) m.duplicate++;
@@ -260,7 +277,6 @@ async function capture(ctx, db, state, m, lease) {
     }
   }
   if (m.failed) throw new CaptureError("insert_failed", `${m.failed} row(s) rejected by the database`);
-  if (m.newest && (!state.cursor || Date.parse(m.newest) > Date.parse(state.cursor))) state.cursor = m.newest; // only after everything is stored
 }
 
 export async function handle(req, env, deps = {}) {
@@ -274,7 +290,7 @@ export async function handle(req, env, deps = {}) {
   const db = store(ctx);
   const iso = ms => new Date(ms).toISOString();
   const started = ctx.now();
-  const m = { fetched: 0, inserted: 0, duplicate: 0, failed: 0, invalid: 0, unsupported: 0, before_cutoff: 0, pages: 0 };
+  const m = { fetched: 0, inserted: 0, duplicate: 0, failed: 0, invalid: 0, unsupported: 0, before_cutoff: 0, late: 0, pages: 0 };
   let lease = null;
   try {
     // The owner ID is stable across safe acquisition retries, so a lost response

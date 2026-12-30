@@ -8,7 +8,7 @@ No table changes: it uses `listening_events`, `flowforge_sync_runs` and one `flo
 | --- | --- |
 | Overlap | Reprocesses the checkpoint timestamp so a different track at the same instant is retained; matches stored plays on time + track and relies on unique keys to ignore the already-stored play |
 | Pagination | Follows `next` until the prior checkpoint is actually reached, at most 5 pages; a short page or missing `next` is not proof of completeness |
-| Prior checkpoint not reached | Fails closed with `metadata.error_code = history_gap`; inserts nothing and holds the cursor. Spotify's recent-played window cannot recover older missing plays |
+| Prior checkpoint not reached | Run is `failed` with `history_gap`, but every available play is stored, the cursor advances and the hole is appended to `state.gaps` for later reconciliation with a Spotify export. If storing fails, the cursor is held and no gap is recorded |
 | Cursor | First run adopts the existing Make `last_played_at` checkpoint; advances only after the old boundary is reached and every newer row is stored |
 | Killed run | Marked `failed / interrupted` after 5 minutes; the next run refetches |
 | Rotated refresh token | Encrypted with `TOKEN_KEY` (AES-GCM) and saved immediately |
@@ -19,7 +19,7 @@ No table changes: it uses `listening_events`, `flowforge_sync_runs` and one `flo
 | Rejected row | Inserted row by row; counted in `failed`, cursor held |
 
 Run columns: `fetched_count`, `inserted_count`, `duplicate_count`. In `metadata`: `failed`, `skipped`
-(`invalid`, `unsupported`, `before_cutoff`), `pages`, `error_code`, `possible_gap`.
+(`invalid`, `unsupported`, `before_cutoff`), `late`, `pages`, `error_code`, `possible_gap`.
 Skipped calls (run in progress, rate limited) are reported in the response and write no run row.
 `raw_event` holds catalogue track length and context only. `ms_played` stays null.
 
@@ -91,4 +91,13 @@ Not covered, and not verifiable from the documentation:
 - more plays at one timestamp than fit on a page (50);
 - ties that fall outside whatever history Spotify is willing to return (community reports say 50 items);
 - the same track twice at the same millisecond, which is stored once;
-- plays that Spotify adds late with a `played_at` older than the saved cursor, which are filtered out.
+- late plays (see below) that are no longer among the items Spotify returns.
+
+## Late-arriving plays
+
+Items older than the saved cursor are compared with storage (instant + track) and inserted if missing;
+`metadata.late` counts them. They are not counted as duplicates when already stored. Plays covered by
+the imported history are still skipped. It is unproven that Spotify backdates plays; this costs one
+range query if it does not. Only the items actually fetched are checked, so anything later than that
+needs an export. If Spotify restamps a play it already returned, it is stored twice, as it would be
+today for a newer timestamp.
