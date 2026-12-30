@@ -167,6 +167,7 @@ test("first Veyra run migrates the existing Make last_played_at checkpoint", asy
   const r = await w.run();
   assert.equal(r.status, "completed");
   assert.equal(r.inserted_count, 7);
+  assert.equal(r.duplicate_count, 0);
   assert.equal(w.state.cursor, item(9).played_at);
   assert.ok(w.events.every(e => Date.parse(e.played_at) > Date.parse(item(2).played_at)));
 });
