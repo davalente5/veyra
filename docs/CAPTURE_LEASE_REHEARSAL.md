@@ -10,10 +10,11 @@ This rehearsal tests a durable lease row with a monotonically increasing fencing
 
 1. A worker acquires the lease with one atomic `INSERT ... ON CONFLICT ... DO UPDATE ... WHERE expires_at <= clock_timestamp() RETURNING fencing_token`.
 2. While its lease is active, a competing worker receives no token.
-3. After expiry, a new owner can acquire the lease, and the fencing token increases.
-4. Every saved-state write must check the owner, token, and unexpired lease in the same database transaction that writes the checkpoint.
-5. A stale worker must not be able to save an old cursor or token after a newer worker has taken over.
-6. A worker may release only the lease identified by its own owner ID and fencing token.
+3. The current owner can renew an unexpired lease; another owner or an old fencing token cannot.
+4. After expiry, a new owner can acquire the lease, and the fencing token increases.
+5. Every saved-state write must check the owner, token, and unexpired lease in the same database transaction that writes the checkpoint.
+6. A stale worker must not be able to save an old cursor or token after a newer worker has taken over.
+7. A worker may release only the lease identified by its own owner ID and fencing token.
 
 ## Safety properties in this rehearsal
 
