@@ -48,6 +48,7 @@ This is the newest read-only verification snapshot. It supersedes older status s
 ## Capture reliability pull requests
 
 - PR #8 (durable lease/fencing), PR #9 (timestamp-tie pagination), and PR #10 (gap/late-play handling) are stacked draft PRs. Their latest observed GitHub Actions capture-test runs passed, but none is deployed. PR #8's PostgreSQL lease rehearsal passed on its current head.
+- PR #18 is a new draft stacked on PR #10's latest head. It adds a 90-second Spotify polling budget and 140-second overall network deadline (within the documented 150-second Edge Function wall-clock allowance), bounded retry waits, and partial-progress/gap persistence when the polling budget expires. It adds a simulated slow-page regression test. GitHub Actions has not yet reported a run for PR #18's current head, so its tests remain unverified; do not merge or deploy it until CI and independent review pass. Superseded execution-budget drafts #16 and #17 are closed, unmerged.
 - PR #12 (monotonic sync checkpoint) is an independent draft PR. Its PostgreSQL 17 regression workflow run #4 passed on the exact current head, including assertions for function owner, SECURITY DEFINER mode, hardened search_path, service_role-only execute ACL, and table RLS/grant preservation. A read-only production review confirmed the existing trigger is attached to `listening_events`, owned by `postgres`, SECURITY DEFINER with `search_path=public, pg_temp`; only `service_role` can execute it, and `flowforge_sync_state` has RLS enabled with DML grants only to `service_role`. The proposed migration has not been applied. It is technically aligned with the live object and test suite, but still requires explicit owner approval before production application.
 - PR #11 (bulk Make capture) remains draft and should not be imported until its fixed-cursor and checkpoint design is replaced.
 - PR #8–#10 must be reviewed as a dependency stack, not merged as unrelated changes. The Spotify poller cannot recover events Spotify no longer returns; any recorded gap needs a separate, explicit reconciliation source/plan.
@@ -62,7 +63,7 @@ This is the newest read-only verification snapshot. It supersedes older status s
 ## Next priorities
 
 1. Independently review PR #12 and the deployed trigger, then request explicit approval before applying its migration.
-2. Review PR #8–#10 together, including their PostgreSQL migration rehearsal, timestamp ties, gap bookkeeping, late-event reconciliation, and refresh-token rotation. Do not deploy or cut over without approval.
+2. Review PR #8–#10 together, including their PostgreSQL migration rehearsal, timestamp ties, gap bookkeeping, late-event reconciliation, refresh-token rotation, and the new PR #18 execution budget. Run CI and the separate PostgREST rehearsal before any production cutover.
 3. Replace per-play Make operations with a tested, bounded bulk/capture design that uses a durable cursor, overlap and idempotency, gap records, and a monotonic checkpoint. Do not import PR #11 as written.
 4. Add real run-level observability and alerting; the current `flowforge_sync_runs` table is empty.
 5. Reconcile stats.fm definitions and coverage against Veyra without copying inferred durations or duplicating archive events.
