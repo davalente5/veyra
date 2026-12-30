@@ -6,7 +6,7 @@ No table changes: it uses `listening_events`, `flowforge_sync_runs` and one `flo
 ## Behaviour
 | Case | Handling |
 | --- | --- |
-| Overlap | Always requests the newest 50; matches stored plays on time + track, then `ignore-duplicates` on `event_key` |
+| Overlap | Reprocesses the checkpoint timestamp so a different track at the same instant is retained; matches stored plays on time + track and relies on unique keys to ignore the already-stored play |
 | Pagination | Follows `next` until the prior checkpoint is actually reached, at most 5 pages; a short page or missing `next` is not proof of completeness |
 | Prior checkpoint not reached | Fails closed with `metadata.error_code = history_gap`; inserts nothing and holds the cursor. Spotify's recent-played window cannot recover older missing plays |
 | Cursor | First run adopts the existing Make `last_played_at` checkpoint; advances only after the old boundary is reached and every newer row is stored |
