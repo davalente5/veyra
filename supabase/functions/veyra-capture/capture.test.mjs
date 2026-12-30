@@ -145,7 +145,7 @@ test("overlapping runs are idempotent", async () => {
   assert.equal((await w.run()).inserted_count, 20);
   w.plays = range(0, 25);
   const r = await w.run();
-  assert.deepEqual([r.fetched_count, r.inserted_count, r.duplicate_count, w.events.length], [25, 5, 1, 25]);
+  assert.deepEqual([r.fetched_count, r.inserted_count, r.duplicate_count, w.events.length], [25, 5, 20, 25]);
 });
 
 test("a play stored earlier under another time format is not doubled", async () => {
@@ -198,7 +198,7 @@ test("first Veyra run migrates the existing Make last_played_at checkpoint", asy
   w.plays = range(0, 10);
   const r = await w.run();
   assert.equal(r.status, "completed");
-  assert.equal(r.inserted_count, 7);
+  assert.equal(r.inserted_count, 9); // the fetched window also repairs missing pre-checkpoint rows
   assert.equal(r.duplicate_count, 1);
   assert.equal(w.state.cursor, item(9).played_at);
   assert.ok(w.events.filter(e => Date.parse(e.played_at) > Date.parse(item(2).played_at)).length === 7);
