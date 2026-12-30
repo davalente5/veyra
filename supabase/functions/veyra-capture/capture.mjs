@@ -7,6 +7,8 @@ const API = "https://api.spotify.com/v1/me/player/recently-played";
 const TOKEN_URL = "https://accounts.spotify.com/api/token";
 const PAGE = 50;
 const MAX_PAGES = 5;
+const CAPTURE_BUDGET_MS = 90_000; // Spotify polling budget
+const FUNCTION_DEADLINE_MS = 140_000; // reserve 10 s of the 150 s Edge Function allowance for cleanup
 const ATTEMPTS = 3;
 const SHORT_WAIT_S = 10; // longer Retry-After values are deferred to a later run
 const STALE_MS = 5 * 60_000;
@@ -36,11 +38,14 @@ async function sameSecret(a, b) {
 }
 
 // Retries network errors, timeouts and 5xx. Errors never include response bodies or headers.
-async function request(ctx, label, url, init = {}, { attempts = ATTEMPTS } = {}) {
+async function request(ctx, label, url, init = {}, { attempts = ATTEMPTS, deadlineAt = ctx.captureDeadlineAt } = {}) {
   for (let n = 1; ; n++) {
     let res;
     try {
-      res = await ctx.fetch(url, { ...init, signal: AbortSignal.timeout(ctx.timeoutMs) });
+      const remaining = deadlineAt == null ? ctx.timeoutMs : deadlineAt - ctx.now();
+      if (remaining <= 0) throw new CaptureError("time_budget_exhausted", `${label}: execution budget exhausted`);
+      const timeoutMs = Math.max(1, Math.min(ctx.timeoutMs, remaining));
+      res = await ctx.fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
       const text = await res.text();
       let body = null;
       try { body = text ? JSON.parse(text) : null; } catch { if (res.ok) throw new CaptureError("bad_response", `${label}: invalid JSON`); }
@@ -48,7 +53,12 @@ async function request(ctx, label, url, init = {}, { attempts = ATTEMPTS } = {})
       if (res.status === 429) {
         const wait = Number(res.headers.get("retry-after")) || 60;
         const quota = body?.reason === "QUOTA_EXCEEDED" || body?.error?.reason === "QUOTA_EXCEEDED";
-        if (!quota && wait <= SHORT_WAIT_S && n < attempts) { await ctx.sleep(wait * 1000); continue; }
+        if (!quota && wait <= SHORT_WAIT_S && n < attempts) {
+          if (deadlineAt != null && deadlineAt - ctx.now() <= wait * 1000)
+            throw new CaptureError("time_budget_exhausted", `${label}: execution budget exhausted`);
+          await ctx.sleep(wait * 1000);
+          continue;
+        }
         throw new CaptureError(quota ? "quota_exceeded" : "rate_limited", `${label}: HTTP 429`, { retryAfter: wait });
       }
       if (res.status >= 500 && n < attempts) { await ctx.sleep(500 * 2 ** n); continue; }
@@ -57,7 +67,10 @@ async function request(ctx, label, url, init = {}, { attempts = ATTEMPTS } = {})
     } catch (e) {
       if (e instanceof CaptureError) throw e;
       if (n >= attempts) throw new CaptureError("network", `${label}: network error or timeout`);
-      await ctx.sleep(500 * 2 ** n);
+      const backoff = 500 * 2 ** n;
+      if (deadlineAt != null && deadlineAt - ctx.now() <= backoff)
+        throw new CaptureError("time_budget_exhausted", `${label}: execution budget exhausted`);
+      await ctx.sleep(backoff);
     }
   }
 }
@@ -118,7 +131,7 @@ async function accessToken(ctx, db, state, lease) {
       method: "POST",
       headers: { authorization: "Basic " + btoa(`${env.SPOTIFY_CLIENT_ID}:${env.SPOTIFY_CLIENT_SECRET}`), "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refresh }).toString(),
-    });
+    }, { deadlineAt: ctx.spotifyDeadlineAt });
     if (!out?.access_token) throw new CaptureError("bad_response", "Spotify token: no access token");
     delete state.needs_reauth;
     if (out.refresh_token && out.refresh_token !== refresh) {
@@ -136,6 +149,7 @@ async function accessToken(ctx, db, state, lease) {
 async function fetchRecent(ctx, db, state, lease) {
   let token = await accessToken(ctx, db, state, lease);
   let refreshed = false;
+  let budgetExhausted = false;
   const items = [];
   const since = state.cursor ? Date.parse(state.cursor) : null;
   let url = `${API}?limit=${PAGE}`, pages = 0;
@@ -144,11 +158,19 @@ async function fetchRecent(ctx, db, state, lease) {
   const playKey = i => `${i?.played_at}|${i?.track?.uri}`;
   let reachedCursor = since === null;
   while (url && pages < MAX_PAGES) {
+    if (ctx.spotifyDeadlineAt != null && ctx.spotifyDeadlineAt <= ctx.now()) {
+      budgetExhausted = true;
+      break;
+    }
     let data;
     try {
       await renewLease(db, lease);
-      data = await request(ctx, "Spotify recently-played", url, { headers: { authorization: `Bearer ${token}` } });
+      data = await request(ctx, "Spotify recently-played", url, { headers: { authorization: `Bearer ${token}` } }, { deadlineAt: ctx.spotifyDeadlineAt });
     } catch (e) {
+      if (e.code === "time_budget_exhausted") {
+        budgetExhausted = true;
+        break;
+      }
       if (e.status !== 401 || refreshed) throw e;
       refreshed = true;
       token = await accessToken(ctx, db, state, lease);
@@ -187,7 +209,7 @@ async function fetchRecent(ctx, db, state, lease) {
       url = overlap.href;
     }
   }
-  return { items, pages, reachedCursor, tieOverflow: false };
+  return { items, pages, reachedCursor, tieOverflow: false, budgetExhausted };
 }
 
 async function capture(ctx, db, state, m, lease) {
@@ -199,7 +221,7 @@ async function capture(ctx, db, state, m, lease) {
     const baseline = latest?.[0]?.played_at;
     if (baseline && !Number.isNaN(Date.parse(baseline))) state.cursor = new Date(baseline).toISOString();
   }
-  const { items, pages, reachedCursor, tieOverflow } = await fetchRecent(ctx, db, state, lease);
+  const { items, pages, reachedCursor, tieOverflow, budgetExhausted } = await fetchRecent(ctx, db, state, lease);
   m.fetched = items.length;
   m.pages = pages;
   const previous = state.cursor;
@@ -209,14 +231,20 @@ async function capture(ctx, db, state, m, lease) {
   }
   await storePlays(db, items, m, lease, previous);
   if (tieOverflow) throw new CaptureError("timestamp_tie_overflow", "A full Spotify page contains only one timestamp; known plays were processed but completeness cannot be established, so the cursor is held");
+  if (budgetExhausted && reachedCursor)
+    throw new CaptureError("time_budget_exhausted", "Capture budget exhausted at the checkpoint boundary; cursor held for an idempotent retry");
   // Only reached once everything fetched is stored.
   if (m.newest && (!state.cursor || Date.parse(m.newest) > Date.parse(state.cursor))) state.cursor = m.newest;
   if (m.gap) {
     // Keep what Spotify still has and remember the hole, so later runs carry on.
     // Holding the cursor instead would fail every run from here on and lose more.
     if (state.cursor !== previous) state.gaps = [...(state.gaps ?? []), { ...m.gap, detected_at: new Date(ctx.now()).toISOString() }];
-    throw new CaptureError("history_gap", "Spotify's available window did not reach the previous checkpoint; available plays stored and gap recorded");
+    throw new CaptureError(budgetExhausted ? "time_budget_exhausted" : "history_gap", budgetExhausted
+      ? "Capture budget exhausted before the prior checkpoint; available plays stored and the unprocessed interval recorded"
+      : "Spotify's available window did not reach the previous checkpoint; available plays stored and gap recorded");
   }
+  if (budgetExhausted)
+    throw new CaptureError("time_budget_exhausted", "Capture budget exhausted; available plays stored and the cursor advanced");
 }
 
 async function storePlays(db, items, m, lease, previousCursor) {
@@ -287,6 +315,9 @@ export async function handle(req, env, deps = {}) {
   const db = store(ctx);
   const iso = ms => new Date(ms).toISOString();
   const started = ctx.now();
+  // Bound the whole worker lifecycle and reserve a shorter Spotify polling window.
+  ctx.captureDeadlineAt = started + FUNCTION_DEADLINE_MS;
+  ctx.spotifyDeadlineAt = started + CAPTURE_BUDGET_MS;
   const m = { fetched: 0, inserted: 0, duplicate: 0, failed: 0, invalid: 0, unsupported: 0, before_cutoff: 0, late: 0, pages: 0 };
   let lease = null;
   try {
