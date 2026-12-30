@@ -23,6 +23,10 @@ Run columns: `fetched_count`, `inserted_count`, `duplicate_count`. In `metadata`
 Skipped calls (run in progress, rate limited) are reported in the response and write no run row.
 `raw_event` holds catalogue track length and context only. `ms_played` stays null.
 
+## Execution budget
+
+Each invocation reserves a 90-second capture budget inside Supabase Edge Functions' 150-second wall-clock allowance. Network requests and retry backoff during capture are bounded by that deadline. If the budget expires before the previous cursor is reached, already-fetched plays are stored, the unprocessed interval is recorded in `state.gaps`, and the cursor advances so later runs can continue. If the checkpoint was reached but tie pagination remains incomplete, the cursor is held for an idempotent retry. Final state/run commits and lease release occur after the capture budget is cleared. The regression suite simulates slow Spotify pages and verifies the partial-progress path.
+
 ## Limits
 - Spotify's reference says recently played does not support podcast episodes. Get episodes from the Extended
   Streaming History export. Currently-playing observations would not be completed streams, so none are collected.
