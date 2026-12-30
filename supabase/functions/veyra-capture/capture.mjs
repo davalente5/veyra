@@ -53,7 +53,12 @@ async function request(ctx, label, url, init = {}, { attempts = ATTEMPTS, deadli
       if (res.status === 429) {
         const wait = Number(res.headers.get("retry-after")) || 60;
         const quota = body?.reason === "QUOTA_EXCEEDED" || body?.error?.reason === "QUOTA_EXCEEDED";
-        if (!quota && wait <= SHORT_WAIT_S && n < attempts) { await ctx.sleep(wait * 1000); continue; }
+        if (!quota && wait <= SHORT_WAIT_S && n < attempts) {
+          if (deadlineAt != null && deadlineAt - ctx.now() <= wait * 1000)
+            throw new CaptureError("time_budget_exhausted", `${label}: capture execution budget exhausted`);
+          await ctx.sleep(wait * 1000);
+          continue;
+        }
         throw new CaptureError(quota ? "quota_exceeded" : "rate_limited", `${label}: HTTP 429`, { retryAfter: wait });
       }
       if (res.status >= 500 && n < attempts) { await ctx.sleep(500 * 2 ** n); continue; }
