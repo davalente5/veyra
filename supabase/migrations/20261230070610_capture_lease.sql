@@ -49,6 +49,7 @@ begin
         expires_at = excluded.expires_at,
         updated_at = clock_timestamp()
     where current_lease.expires_at <= clock_timestamp()
+       or current_lease.owner_id = excluded.owner_id
   returning fencing_token into v_token;
 
   return v_token;
