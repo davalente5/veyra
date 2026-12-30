@@ -10,7 +10,7 @@ const request = (secret = env.POLL_SECRET) => new Request("https://f.test", { me
 
 // In-memory Spotify + PostgREST with the two unique keys the real table has.
 function world() {
-  const w = { events: [], runs: [], state: null, plays: [], clock: T0 + 10 * 3600_000, sleeps: [], calls: [], faults: [], validRefresh: "refresh-1", rotate: false, pageSize: 50, paging: false };
+  const w = { events: [], runs: [], state: null, legacyState: null, plays: [], clock: T0 + 10 * 3600_000, sleeps: [], calls: [], faults: [], validRefresh: "refresh-1", rotate: false, pageSize: 50, paging: false };
   const json = (body, status = 200, headers) => new Response(body === null ? "" : JSON.stringify(body), { status, headers });
   w.fetch = async (url, init = {}) => {
     const u = new URL(url), method = init.method ?? "GET", table = u.pathname.split("/").pop();
@@ -56,7 +56,10 @@ function world() {
       }
       return json(added, 201);
     }
-    if (name === "GET flowforge_sync_state") return json(w.state ? [{ state_value: structuredClone(w.state) }] : []);
+    if (name === "GET flowforge_sync_state") {
+      if (q.get("state_key") === "eq.spotify_recently_played") return json(w.legacyState ? [{ state_value: structuredClone(w.legacyState) }] : []);
+      return json(w.state ? [{ state_value: structuredClone(w.state) }] : []);
+    }
     if (name === "POST flowforge_sync_state") { w.state = structuredClone(body.state_value); return json(null, 201); }
     if (name === "GET flowforge_sync_runs") return json(w.runs.filter(r => r.status === "running"));
     if (name === "POST flowforge_sync_runs") { const row = { id: w.runs.length + 1, ...body }; w.runs.push(row); return json([row], 201); }
@@ -105,7 +108,7 @@ test("overlapping runs are idempotent", async () => {
   assert.equal((await w.run()).inserted_count, 20);
   w.plays = range(0, 25);
   const r = await w.run();
-  assert.deepEqual([r.fetched_count, r.inserted_count, r.duplicate_count, w.events.length], [25, 5, 20, 25]);
+  assert.deepEqual([r.fetched_count, r.inserted_count, r.duplicate_count, w.events.length], [25, 5, 0, 25]);
 });
 
 test("a play stored earlier under another time format is not doubled", async () => {
@@ -134,13 +137,39 @@ test("follows next pages back to the cursor", async () => {
   assert.deepEqual([r.metadata.pages, r.inserted_count, r.metadata.possible_gap], [4, 70, false]);
 });
 
-test("reports a gap when Spotify cannot reach back to the cursor", async () => {
+test("holds the cursor and inserts nothing when Spotify cannot reach the previous checkpoint", async () => {
   const w = world();
   w.plays = range(0, 10); await w.run();
+  const previous = w.state.cursor;
   w.plays = range(0, 90); // only the newest 50 are served
   const r = await w.run();
-  assert.equal(r.inserted_count, 50);
+  assert.equal(r.status, "failed");
+  assert.equal(r.inserted_count, 0);
+  assert.equal(w.state.cursor, previous);
   assert.deepEqual(r.metadata.gap, { after: item(9).played_at, before: item(40).played_at });
+});
+
+test("short page without next is a gap, not proof that the checkpoint was reached", async () => {
+  const w = world();
+  w.plays = range(0, 5); await w.run();
+  const previous = w.state.cursor;
+  w.pageSize = 10;
+  w.plays = range(0, 30);
+  const r = await w.run();
+  assert.equal(r.metadata.error_code, "history_gap");
+  assert.equal(w.state.cursor, previous);
+});
+
+test("first Veyra run migrates the existing Make last_played_at checkpoint", async () => {
+  const w = world();
+  w.legacyState = { last_played_at: item(2).played_at };
+  w.plays = range(0, 10);
+  const r = await w.run();
+  assert.equal(r.status, "completed");
+  assert.equal(r.inserted_count, 7);
+  assert.equal(r.duplicate_count, 0);
+  assert.equal(w.state.cursor, item(9).played_at);
+  assert.ok(w.events.every(e => Date.parse(e.played_at) > Date.parse(item(2).played_at)));
 });
 
 test("a run killed after inserting is marked interrupted and recovered without duplicates", async () => {

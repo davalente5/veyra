@@ -7,9 +7,9 @@ No table changes: it uses `listening_events`, `flowforge_sync_runs` and one `flo
 | Case | Handling |
 | --- | --- |
 | Overlap | Always requests the newest 50; matches stored plays on time + track, then `ignore-duplicates` on `event_key` |
-| Pagination | Follows `next` back to the cursor, at most 5 pages |
-| More than 50 since last run | `metadata.possible_gap` with the time range. Cannot be recovered from Spotify |
-| Cursor | Advances only after every row is stored |
+| Pagination | Follows `next` until the prior checkpoint is actually reached, at most 5 pages; a short page or missing `next` is not proof of completeness |
+| Prior checkpoint not reached | Fails closed with `metadata.error_code = history_gap`; inserts nothing and holds the cursor. Spotify's recent-played window cannot recover older missing plays |
+| Cursor | First run adopts the existing Make `last_played_at` checkpoint; advances only after the old boundary is reached and every newer row is stored |
 | Killed run | Marked `failed / interrupted` after 5 minutes; the next run refetches |
 | Rotated refresh token | Encrypted with `TOKEN_KEY` (AES-GCM) and saved immediately |
 | `invalid_grant` | Stops calling Spotify until a new `SPOTIFY_REFRESH_TOKEN` is set |
@@ -26,7 +26,7 @@ Skipped calls (run in progress, rate limited) are reported in the response and w
 ## Limits
 - Spotify's reference says recently played does not support podcast episodes. Get episodes from the Extended
   Streaming History export. Currently-playing observations would not be completed streams, so none are collected.
-- Community reports say about 50 plays is all the endpoint serves, whatever cursor is used (not tested here).
+- Spotify's API maintainer has stated that the endpoint exposes only the latest 50 plays total; a cursor older than that window cannot recover missing plays. Treat this as a hard source limitation, not a pagination bug.
 - Spotify documentation or community pages mention a 30-second minimum, but stats.fm's synced data suggests
   skips can appear. Unverified, so the schedule assumes every play counts.
 

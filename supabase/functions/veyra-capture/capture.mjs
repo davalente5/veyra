@@ -129,6 +129,7 @@ async function fetchRecent(ctx, db, state) {
   const items = [];
   const since = state.cursor ? Date.parse(state.cursor) : null;
   let url = `${API}?limit=${PAGE}`, pages = 0;
+  let reachedCursor = since === null;
   while (url && pages < MAX_PAGES) {
     let data;
     try {
@@ -142,32 +143,43 @@ async function fetchRecent(ctx, db, state) {
     pages++;
     const page = data?.items ?? [];
     items.push(...page);
-    const oldest = Math.min(...page.map(i => Date.parse(i.played_at)).filter(n => !Number.isNaN(n)));
-    if (!page.length || since === null || oldest <= since) break;
+    const validTimes = page.map(i => Date.parse(i.played_at)).filter(n => !Number.isNaN(n));
+    const oldest = validTimes.length ? Math.min(...validTimes) : null;
+    if (since !== null && oldest !== null && oldest <= since) { reachedCursor = true; break; }
+    if (!page.length) break;
     url = typeof data.next === "string" && data.next.startsWith(API) ? data.next : null;
   }
-  return { items, pages };
+  return { items, pages, reachedCursor };
 }
 
 async function capture(ctx, db, state, m) {
-  const { items, pages } = await fetchRecent(ctx, db, state);
+  // Migrate the existing Make checkpoint on first run; do not invent a cursor.
+  if (!state.cursor) {
+    const legacy = await db.get("Load legacy checkpoint", "flowforge_sync_state?select=state_value&state_key=eq.spotify_recently_played");
+    const baseline = legacy?.[0]?.state_value?.last_played_at;
+    if (baseline && !Number.isNaN(Date.parse(baseline))) state.cursor = new Date(baseline).toISOString();
+  }
+  const { items, pages, reachedCursor } = await fetchRecent(ctx, db, state);
   m.fetched = items.length;
   m.pages = pages;
-  const { rows, invalid, unsupported } = normalise(items);
+  if (!reachedCursor) {
+    const oldest = items.map(i => Date.parse(i.played_at)).filter(n => !Number.isNaN(n));
+    m.gap = { after: state.cursor, before: oldest.length ? new Date(Math.min(...oldest)).toISOString() : null };
+    throw new CaptureError("history_gap", "Spotify's available window did not reach the previous checkpoint; cursor held");
+  }
+  // The boundary item itself was already captured. Only process plays newer than it.
+  const candidates = state.cursor ? items.filter(i => Date.parse(i.played_at) > Date.parse(state.cursor)) : items;
+  const { rows, invalid, unsupported } = normalise(candidates);
   m.invalid = invalid;
   m.unsupported = unsupported;
-  m.duplicate = items.length - invalid - unsupported - rows.length;
+  m.duplicate = candidates.length - invalid - unsupported - rows.length;
   const times = items.map(i => Date.parse(i.played_at)).filter(n => !Number.isNaN(n));
   if (times.length) {
     m.oldest = new Date(Math.min(...times)).toISOString();
     m.newest = new Date(Math.max(...times)).toISOString();
   }
-  // Spotify serves about 50 plays in total; if none reaches back to the last run, plays may be lost.
-  if (state.cursor && items.length >= PAGE && Date.parse(m.oldest) > Date.parse(state.cursor)) {
-    m.gap = { after: state.cursor, before: m.oldest };
-  }
   if (!rows.length) { // every item was deliberately skipped, so move past them
-    if (m.newest) state.cursor = m.newest;
+    if (m.newest && (!state.cursor || Date.parse(m.newest) > Date.parse(state.cursor))) state.cursor = m.newest;
     return;
   }
 
@@ -176,7 +188,7 @@ async function capture(ctx, db, state, m) {
   const cutoff = last?.[0] ? Date.parse(last[0].played_at) : 0;
   const recent = rows.filter(r => Date.parse(r.played_at) > cutoff);
   m.before_cutoff = rows.length - recent.length;
-  if (!recent.length) { state.cursor = m.newest; return; }
+  if (!recent.length) { if (m.newest && (!state.cursor || Date.parse(m.newest) > Date.parse(state.cursor))) state.cursor = m.newest; return; }
 
   // Match on instant + track, because Make and the backfill RPC may format the same time differently.
   const range = `played_at=gte.${encodeURIComponent(recent[0].played_at)}&played_at=lte.${encodeURIComponent(recent.at(-1).played_at)}`;
@@ -205,7 +217,7 @@ async function capture(ctx, db, state, m) {
     }
   }
   if (m.failed) throw new CaptureError("insert_failed", `${m.failed} row(s) rejected by the database`);
-  state.cursor = m.newest; // only after everything is stored
+  if (m.newest && (!state.cursor || Date.parse(m.newest) > Date.parse(state.cursor))) state.cursor = m.newest; // only after everything is stored
 }
 
 export async function handle(req, env, deps = {}) {
