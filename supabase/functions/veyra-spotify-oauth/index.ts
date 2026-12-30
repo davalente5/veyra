@@ -48,23 +48,9 @@ function config() {
 Deno.serve(async (req: Request) => {
   const url = new URL(req.url);
   if (url.pathname.endsWith("/start")) {
+    if (req.method !== "GET") return json({ error: "method_not_allowed" }, 405);
     const cfg = config();
     if (!cfg) return json({ error: "oauth_not_configured", required: ["SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", "TOKEN_KEY"] }, 503);
-    if (req.method === "GET") {
-      const csrf = b64(crypto.getRandomValues(new Uint8Array(32))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
-      const page = new Response(
-        `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect Spotify to Veyra</title></head><body style="font:16px system-ui;max-width:38rem;margin:12vh auto;padding:1.5rem;background:#111;color:#fff"><h1>Connect Spotify to Veyra</h1><p>Veyra will be allowed to read your recently played tracks. Your refresh token is encrypted before storage and is never shown on this page.</p><form method="post"><input type="hidden" name="csrf" value="${csrf}"><button style="padding:1rem 1.5rem">Continue to Spotify</button></form></body></html>`,
-        { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer", "set-cookie": `veyra_oauth_csrf=${csrf}; HttpOnly; Secure; SameSite=Lax; Path=/functions/v1/veyra-spotify-oauth/start; Max-Age=600` } },
-      );
-      return page;
-    }
-    if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
-    const form = await req.formData();
-    const submitted = String(form.get("csrf") ?? "");
-    const cookie = req.headers.get("cookie") ?? "";
-    const browserCsrf = cookie.split(";").map(v => v.trim()).find(v => v.startsWith("veyra_oauth_csrf="))?.slice("veyra_oauth_csrf=".length);
-    if (!submitted || !browserCsrf || submitted !== browserCsrf)
-      return html("Could not verify request", "Reload this page and try again.", 403);
     const state = b64(crypto.getRandomValues(new Uint8Array(32))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
     const stateHash = await hash(state);
     const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
@@ -73,7 +59,7 @@ Deno.serve(async (req: Request) => {
       headers: { prefer: "return=minimal" },
       body: JSON.stringify({ state_hash: stateHash, expires_at: expiresAt }),
     });
-    await db("veyra_spotify_oauth_states?or=(expires_at.lt.${encodeURIComponent(new Date().toISOString())},consumed_at.not.is.null)", {
+    await db("veyra_spotify_oauth_states?or=(expires_at.lt." + encodeURIComponent(new Date().toISOString()) + ",consumed_at.not.is.null)", {
       method: "DELETE",
       headers: { prefer: "return=minimal" },
     }).catch(() => null);
