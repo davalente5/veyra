@@ -28,6 +28,7 @@ This is the newest read-only verification snapshot. It supersedes older status s
 
 - Supabase Edge Functions: `veyra-mcp` ACTIVE v6, `veyra-import-extended-history` ACTIVE v4, and `veyra-claude-bridge` ACTIVE v1. There is **no deployed `veyra-capture` function**.
 - The deployed `veyra-mcp` source is 35,243 characters and matches the source on PR #1's branch byte-for-byte. GitHub `main` contains a 21,501-character older version and does not match the deployment.
+- The Git tree currently tracks only `supabase/functions/veyra-mcp`. The two other active deployed functions (`veyra-claude-bridge` and `veyra-import-extended-history`) are absent from both `main` and PR #1's branch; their deployed source is therefore not under repository version control.
 - PR #1 (source reconciliation) is open, draft, unmerged. PR #2 (Antigravity handoff) is also open, draft, unmerged. Antigravity's authenticated MCP handshake and `veyra_health` call were reported as successful using `Authorization: Bearer <key>`; never put the plaintext key in GitHub or logs.
 - Make toolbox and Veyra MCP are separate integrations: the former exposes one GET-only Spotify API wrapper; the latter exposes Veyra's read-only archive/analytics tools and bounded task-queue tools.
 
@@ -39,6 +40,7 @@ This is the newest read-only verification snapshot. It supersedes older status s
 ## Legacy importer warning
 
 - The active `veyra-import-extended-history` v4 function has gateway JWT verification enabled, but its source does not perform an owner/allowlist check before using the service-role key. The last inspected Auth configuration reported email sign-ups open with email confirmation required; if that setting is unchanged, any confirmed project user may be able to invoke this privileged import endpoint.
+- Its deployed source is not tracked in GitHub. Track it in a reviewed branch before changing it; do not copy secrets into the repository.
 - The function checks the upload size and parsed row count, but it does **not** calculate or compare a SHA-256 digest. Its `EXPECTED_SHA256` constant differs from the canonical import batch checksum currently stored in the database. It writes that constant into `file_checksum` if called.
 - It commits batches of up to 500 rows as it streams; a later validation failure does not roll back earlier batches. The canonical import is already complete, so do not call this legacy endpoint again. Before any future use, add owner-only authorization, real streaming hash verification, transactional/resumable safety, and a one-time completed-batch guard, or retire the endpoint after an approved review.
 
