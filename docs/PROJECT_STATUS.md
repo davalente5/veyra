@@ -36,6 +36,12 @@ This is the newest read-only verification snapshot. It supersedes older status s
 - All 13 inspected public tables have RLS enabled and zero policies. Supabase reports 13 INFO-level `rls_enabled_no_policy` notices. A read-only privilege check found no direct grants to `anon`, `authenticated`, or `PUBLIC`; health and performance advisors returned no findings. This is a deliberately restrictive service-role-only design. Do not add broad policies, grants, or disable RLS to silence the informational notices.
 - Do not expose the service-role key, weaken RLS, or return raw `raw_event` payloads to browser clients.
 
+## Legacy importer warning
+
+- The active `veyra-import-extended-history` v4 function has gateway JWT verification enabled, but its source does not perform an owner/allowlist check before using the service-role key. The last inspected Auth configuration reported email sign-ups open with email confirmation required; if that setting is unchanged, any confirmed project user may be able to invoke this privileged import endpoint.
+- The function checks the upload size and parsed row count, but it does **not** calculate or compare a SHA-256 digest. Its `EXPECTED_SHA256` constant differs from the canonical import batch checksum currently stored in the database. It writes that constant into `file_checksum` if called.
+- It commits batches of up to 500 rows as it streams; a later validation failure does not roll back earlier batches. The canonical import is already complete, so do not call this legacy endpoint again. Before any future use, add owner-only authorization, real streaming hash verification, transactional/resumable safety, and a one-time completed-batch guard, or retire the endpoint after an approved review.
+
 ## Capture reliability pull requests
 
 - PR #8 (durable lease/fencing), PR #9 (timestamp-tie pagination), and PR #10 (gap/late-play handling) are stacked draft PRs. Their latest observed GitHub Actions capture-test runs passed, but none is deployed. PR #8's PostgreSQL lease rehearsal passed on its current head.
