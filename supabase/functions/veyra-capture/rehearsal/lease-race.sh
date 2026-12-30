@@ -28,6 +28,11 @@ if [[ "$wins" -ne 1 ]]; then
 fi
 echo "PASS: exactly one of two simultaneous owners acquired the lease"
 
+# Retrying acquisition with the same owner is safe and preserves its fencing token.
+retry_token="$(psql "$DATABASE_URL" -XAtqc "select public.veyra_acquire_capture_lease('veyra-capture', '$stale', 120)")"
+if [[ "$retry_token" != "$winner_token" ]]; then echo "FAIL: same-owner retry changed the fencing token"; exit 1; fi
+echo "PASS: same-owner acquisition retry is idempotent"
+
 # The current owner can renew; a different owner and a stale token cannot.
 renewed="$(psql "$DATABASE_URL" -XAtqc "select public.veyra_renew_capture_lease('veyra-capture', '$stale', $stale_token, 120)")"
 if [[ "$renewed" != "t" ]]; then echo "FAIL: current owner could not renew"; exit 1; fi
