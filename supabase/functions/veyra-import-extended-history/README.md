@@ -13,9 +13,17 @@ This directory tracks the source currently returned by Supabase for deployed fun
 - It resets the fixed batch record to `running` and does not refuse a repeated invocation after the batch is already completed.
 - The import is already complete. Do not invoke this endpoint again.
 
-## Invocation check
+## Historical Make caller investigation
 
-A read-only Supabase Edge Function log search for this exact function path returned no invocation records in the 24-hour window from 2026-12-29 14:10 UTC to 2026-12-30 14:10 UTC. This is useful evidence that the endpoint was not observed being called during that window; it does **not** establish that no older or external caller exists. Continue the caller review before retirement.
+Two inactive Make scenarios were found. Both have zero incomplete executions; neither is currently active.
+
+- Scenario `7637737`, **Veyra | Historical Spotify Archive Import**, had one failed run on 2026-12-29 at 15:28:46 UTC. Its HTTP module returned 500; the recorded response detail was `Dropbox download failed: HTTP 403`. The run's stored module input included a private importer-token input. Do not copy that value into source control or chat. Treat it as exposed in retained execution data and rotate it if it remains valid, with owner approval.
+- Scenario `7638062`, **Veyra | Import Historical Spotify Archive**, had one failed run on 2026-12-29 at 15:49:43 UTC. The Dropbox module successfully retrieved the 66,768,339-byte canonical CSV, but the following HTTP module failed with `Service Unavailable`. Supabase runtime logs around that attempt include a `ReadableStream.pipeTo` type error.
+- The newer scenario's failure occurred after the file was fetched but before a successful importer response. Neither scenario's recorded run is a successful import confirmation. The canonical archive is nevertheless already imported and reconciled through the separate completed import workflow.
+
+A read-only search of the Supabase invocation logs and Make run history for this 24-hour window found no successful execution of these two scenarios. This is not proof that no other caller or older workflow exists. Keep both scenarios inactive while reviewing dependencies; do not delete them or replay their runs.
+
+## Required remediation before any future import
 
 ## Required remediation before any future import
 
