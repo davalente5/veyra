@@ -559,6 +559,7 @@ test("first run uses the maximum stored play when the legacy trigger checkpoint 
   assert.deepEqual([r.status, r.inserted_count, w.state.cursor], ["completed", 4, item(9).played_at]);
 });
 
+// Regression: the first page can contain older events missing from the initial database snapshot.
 test("first bootstrap reconciles older missing plays from the newest Spotify page", async () => {
   const w = world();
   w.events.push(...normalise(range(3, 10)).rows); // seven newest plays are already stored
