@@ -107,7 +107,7 @@ function store(ctx) {
     renewLease: lease => call("Renew capture lease", "rpc/veyra_renew_capture_lease", { method: "POST", headers: headers(), body: JSON.stringify({ p_lease_key: RUNNER, p_owner_id: lease.ownerId, p_fencing_token: lease.token, p_ttl_seconds: LEASE_TTL_S }) }),
     releaseLease: lease => call("Release capture lease", "rpc/veyra_release_capture_lease", { method: "POST", headers: headers(), body: JSON.stringify({ p_lease_key: RUNNER, p_owner_id: lease.ownerId, p_fencing_token: lease.token }) }, { attempts: 1 }),
     saveState: (value, lease) => call("Save fenced state", "rpc/veyra_commit_capture_state", { method: "POST", headers: headers(), body: JSON.stringify({ p_lease_key: RUNNER, p_owner_id: lease.ownerId, p_fencing_token: lease.token, p_state_key: STATE_KEY, p_state_value: value }) }),
-    getSpotifyCredential: () => call("Load Spotify credential", "veyra_spotify_credentials?select=encrypted_refresh_token,spotify_user_id,spotify_display_name,granted_scope,authorized_at&singleton=eq.true"),
+    getSpotifyCredential: () => call("Load Spotify credential", "veyra_spotify_credentials?select=encrypted_refresh_token,spotify_user_id,spotify_display_name,granted_scope,authorized_at&singleton=eq.true", { headers: headers() }),
     saveSpotifyCredential: value => call("Save rotated Spotify credential", "veyra_spotify_credentials?on_conflict=singleton", { method: "POST", headers: headers("resolution=merge-duplicates,return=minimal"), body: JSON.stringify(value) }),
     insertEvents: rows => call("Insert", "listening_events?on_conflict=event_key", { method: "POST", headers: headers("resolution=ignore-duplicates,return=representation"), body: JSON.stringify(rows) }),
     // Not retried: a lost response would create a second run row.
