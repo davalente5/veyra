@@ -82,22 +82,16 @@ follows `next`, it asks for `before = oldest + 1` so the boundary timestamp is r
 drops the repeats. If that returns nothing new, it follows Spotify's own `next` URL.
 
 If an overlap returns a full page (50) containing only the same timestamp and no new
-plays, the poller fails closed with `timestamp_tie_overflow` and holds the cursor.
-The API exposes no offset or secondary tie-break cursor, so it cannot safely prove
-whether additional plays at that exact millisecond were omitted.
+plays, the poller marks `timestamp_tie_overflow` and holds the cursor. It still
+normalises and stores the known unique rows from the fetched pages before reporting
+the ambiguity; repeated polls are idempotent. The API exposes no offset or secondary
+tie-break cursor, so it cannot safely prove whether additional plays at that exact
+millisecond were omitted. A 50-item same-millisecond page is therefore an ambiguity
+signal, not proof that a 51st play exists.
 
 Not covered, and not verifiable from the documentation:
 
 - more plays at one timestamp than fit on a page (50);
 - ties that fall outside whatever history Spotify is willing to return (community reports say 50 items);
 - the same track twice at the same millisecond, which is stored once;
-- late plays (see below) that are no longer among the items Spotify returns.
-
-## Late-arriving plays
-
-Items older than the saved cursor are compared with storage (instant + track) and inserted if missing;
-`metadata.late` counts them. They are not counted as duplicates when already stored. Plays covered by
-the imported history are still skipped. It is unproven that Spotify backdates plays; this costs one
-range query if it does not. Only the items actually fetched are checked, so anything later than that
-needs an export. If Spotify restamps a play it already returned, it is stored twice, as it would be
-today for a newer timestamp.
+- late-arriving plays can only be recovered when Spotify includes them in the pages returned during the current poll; the poller now reconciles all fetched pages, including records older than the saved cursor. It cannot recover records outside Spotify's returned window.

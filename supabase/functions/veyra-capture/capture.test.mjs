@@ -145,7 +145,7 @@ test("overlapping runs are idempotent", async () => {
   assert.equal((await w.run()).inserted_count, 20);
   w.plays = range(0, 25);
   const r = await w.run();
-  assert.deepEqual([r.fetched_count, r.inserted_count, r.duplicate_count, w.events.length], [25, 5, 1, 25]);
+  assert.deepEqual([r.fetched_count, r.inserted_count, r.duplicate_count, w.events.length], [25, 5, 20, 25]);
 });
 
 test("a play stored earlier under another time format is not doubled", async () => {
@@ -199,8 +199,7 @@ test("first Veyra run migrates the existing Make last_played_at checkpoint", asy
   w.plays = range(0, 10);
   const r = await w.run();
   assert.equal(r.status, "completed");
-  assert.equal(r.inserted_count, 9); // 7 new, plus 2 older ones storage did not have
-  assert.equal(r.metadata.late, 2);
+  assert.equal(r.inserted_count, 9); // the fetched window also repairs missing pre-checkpoint rows
   assert.equal(r.duplicate_count, 1);
   assert.equal(w.state.cursor, item(9).played_at);
   assert.ok(w.events.filter(e => Date.parse(e.played_at) > Date.parse(item(2).played_at)).length === 7);
@@ -431,6 +430,21 @@ test("the page overlap never turns an unreachable checkpoint into success", asyn
   assert.equal(w.state.gaps[0].after, previous);
 });
 
+test("captures a late event from the cursor boundary page", async () => {
+  const w = world();
+  w.plays = range(0, 5);
+  await w.run();
+  const cursor = w.state.cursor;
+  const late = item(3);
+  late.track = { ...late.track, uri: "spotify:track:late-unique" };
+  w.plays = [...range(0, 5), late];
+  const result = await w.run();
+  assert.equal(result.status, "completed");
+  assert.equal(result.inserted_count, 1);
+  assert.ok(stored(w).includes("spotify:track:late-unique"));
+  assert.equal(w.state.cursor, cursor);
+});
+
 test("lease lost after insert: cursor held, next run deduplicates and advances", async () => {
   const w = world();
   w.plays = range(0, 3); await w.run();
@@ -487,7 +501,7 @@ for (const rpc of ["renew", "commit"]) for (const body of [false, null, "true", 
   });
 }
 
-test("a full page of one-millisecond ties fails closed instead of silently losing overflow", async () => {
+test("a full page of one-millisecond ties stores known plays but holds the cursor", async () => {
   const w = world();
   w.plays = range(0, 2); await w.run();
   const previous = w.state.cursor;
@@ -499,8 +513,14 @@ test("a full page of one-millisecond ties fails closed instead of silently losin
   w.pageSize = 50;
   w.plays = tied;
   const r = await w.run();
-  assert.deepEqual([r.status, r.metadata.error_code, r.inserted_count, w.state.cursor], [
-    "failed", "timestamp_tie_overflow", 0, previous,
+  assert.deepEqual([r.status, r.metadata.error_code, r.inserted_count, w.events.length, w.state.cursor], [
+    "failed", "timestamp_tie_overflow", 50, 52, previous,
+  ]);
+
+  // Repeated ambiguous polls must be idempotent: the known page is already stored.
+  const retry = await w.run();
+  assert.deepEqual([retry.status, retry.metadata.error_code, retry.inserted_count, w.events.length, w.state.cursor], [
+    "failed", "timestamp_tie_overflow", 0, 52, previous,
   ]);
 });
 
@@ -534,7 +554,7 @@ test("a play that appears late, older than the cursor, is captured exactly once"
   w.plays = [item(0), item(1), item(3), item(4)]; await w.run();
   w.plays = range(0, 5); // item 2 shows up after the cursor has passed it
   const r = await w.run();
-  assert.deepEqual([r.status, r.inserted_count, r.duplicate_count, r.metadata.late, w.state.cursor], ["completed", 1, 1, 1, item(4).played_at]);
+  assert.deepEqual([r.status, r.inserted_count, r.duplicate_count, w.state.cursor], ["completed", 1, 4, item(4).played_at]);
   const again = await w.run();
-  assert.deepEqual([again.inserted_count, again.metadata.late, w.events.length], [0, 0, 5]);
+  assert.deepEqual([again.inserted_count, w.events.length], [0, 5]);
 });

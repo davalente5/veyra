@@ -163,7 +163,7 @@ async function fetchRecent(ctx, db, state, lease) {
       // A full page containing only one timestamp cannot prove that all plays at
       // that instant were returned: the exclusive timestamp cursor has no offset.
       if (page.length === PAGE && validTimes.length === PAGE && validTimes.every(t => t === oldest))
-        throw new CaptureError("timestamp_tie_overflow", "A full Spotify page contains only one timestamp; completeness of tied plays cannot be established, so the cursor is held");
+        return { items, pages, reachedCursor, tieOverflow: true };
       url = fallback;
       fallback = null;
       continue;
@@ -187,7 +187,7 @@ async function fetchRecent(ctx, db, state, lease) {
       url = overlap.href;
     }
   }
-  return { items, pages, reachedCursor };
+  return { items, pages, reachedCursor, tieOverflow: false };
 }
 
 async function capture(ctx, db, state, m, lease) {
@@ -197,15 +197,16 @@ async function capture(ctx, db, state, m, lease) {
     const baseline = legacy?.[0]?.state_value?.last_played_at;
     if (baseline && !Number.isNaN(Date.parse(baseline))) state.cursor = new Date(baseline).toISOString();
   }
-  const { items, pages, reachedCursor } = await fetchRecent(ctx, db, state, lease);
+  const { items, pages, reachedCursor, tieOverflow } = await fetchRecent(ctx, db, state, lease);
   m.fetched = items.length;
   m.pages = pages;
   const previous = state.cursor;
-  if (!reachedCursor) {
+  if (!reachedCursor && !tieOverflow) {
     const oldest = items.map(i => Date.parse(i.played_at)).filter(n => !Number.isNaN(n));
     m.gap = { after: previous, before: oldest.length ? new Date(Math.min(...oldest)).toISOString() : null };
   }
-  await storePlays(db, items, previous, m, lease);
+  await storePlays(db, items, m, lease);
+  if (tieOverflow) throw new CaptureError("timestamp_tie_overflow", "A full Spotify page contains only one timestamp; known plays were processed but completeness cannot be established, so the cursor is held");
   // Only reached once everything fetched is stored.
   if (m.newest && (!state.cursor || Date.parse(m.newest) > Date.parse(state.cursor))) state.cursor = m.newest;
   if (m.gap) {
@@ -216,20 +217,14 @@ async function capture(ctx, db, state, m, lease) {
   }
 }
 
-async function storePlays(db, items, previous, m, lease) {
+async function storePlays(db, items, m, lease) {
   // Reprocess the boundary timestamp: another track can share that exact instant.
   // Existing-event checks and database unique keys discard the already-stored boundary play.
-  const since = previous ? Date.parse(previous) : null;
-  const candidates = since === null ? items : items.filter(i => Date.parse(i.played_at) >= since);
-  // Spotify may list a play after the cursor has passed its timestamp (offline sync),
-  // so older items are also checked against storage. They only count if inserted.
-  const late = since === null ? [] : normalise(items.filter(i => Date.parse(i.played_at) < since)).rows;
-  const isLate = r => since !== null && Date.parse(r.played_at) < since;
-  const { rows: current, invalid, unsupported } = normalise(candidates);
-  const rows = [...late, ...current]; // both sorted, and every late row is older
+  const candidates = items; // Reconcile all fetched pages, including late-arriving plays older than the cursor.
+  const { rows, invalid, unsupported } = normalise(candidates);
   m.invalid = invalid;
   m.unsupported = unsupported;
-  m.duplicate = candidates.length - invalid - unsupported - current.length;
+  m.duplicate = candidates.length - invalid - unsupported - rows.length;
   const times = items.map(i => Date.parse(i.played_at)).filter(n => !Number.isNaN(n));
   if (times.length) {
     m.oldest = new Date(Math.min(...times)).toISOString();
@@ -242,7 +237,7 @@ async function storePlays(db, items, previous, m, lease) {
   const last = await db.get("History cutoff", `listening_events?select=played_at&source=eq.spotify_extended_history&order=played_at.desc&limit=1`);
   const cutoff = last?.[0] ? Date.parse(last[0].played_at) : 0;
   const recent = rows.filter(r => Date.parse(r.played_at) > cutoff);
-  m.before_cutoff = current.filter(r => Date.parse(r.played_at) <= cutoff).length;
+  m.before_cutoff = rows.length - recent.length;
   if (!recent.length) return;
 
   // Match on instant + track, because Make and the backfill RPC may format the same time differently.
@@ -251,14 +246,13 @@ async function storePlays(db, items, previous, m, lease) {
   const stored = await db.get("Existing plays", `listening_events?select=played_at,track_uri&source=eq.${SOURCE}&${range}&limit=1000`);
   const seen = new Set((stored ?? []).map(r => `${Date.parse(r.played_at)}|${r.track_uri}`));
   const fresh = recent.filter(r => !seen.has(`${Date.parse(r.played_at)}|${r.track_uri}`));
-  m.duplicate += recent.filter(r => !isLate(r)).length - fresh.filter(r => !isLate(r)).length;
+  m.duplicate += recent.length - fresh.length;
 
   if (fresh.length) {
     await renewLease(db, lease);
     try {
       const done = await db.insertEvents(fresh);
       m.inserted = done.length;
-      m.late = done.filter(isLate).length;
       m.duplicate += fresh.length - done.length;
     } catch (e) {
       if (!(e.status >= 400 && e.status < 500)) throw e;
@@ -267,7 +261,6 @@ async function storePlays(db, items, previous, m, lease) {
         try {
           const done = await db.insertEvents([row]);
           m.inserted += done.length;
-          m.late += done.filter(isLate).length;
           m.duplicate += 1 - done.length;
         } catch (rowError) {
           if (rowError.status === 409) m.duplicate++;
