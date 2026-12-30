@@ -58,6 +58,7 @@ jobs:
       - name: Load isolated schema and capture lease migration
         run: |
           psql "postgres://postgres:postgres@127.0.0.1:5432/veyra_test" -v ON_ERROR_STOP=1 -f supabase/functions/veyra-capture/rehearsal/schema.sql
+          psql "postgres://postgres:postgres@127.0.0.1:5432/veyra_test" -v ON_ERROR_STOP=1 -c "CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN"
           psql "postgres://postgres:postgres@127.0.0.1:5432/veyra_test" -v ON_ERROR_STOP=1 -f supabase/migrations/20261230070610_capture_lease.sql
       - name: Start local PostgREST 12.2.8
         env:
