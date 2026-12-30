@@ -4,6 +4,7 @@ on:
   pull_request:
     branches:
       - "test/capture-lease-harness"
+      - "integrate/capture-lease"
     paths:
       - "supabase/functions/veyra-capture/**"
       - "supabase/migrations/*_capture_lease.sql"

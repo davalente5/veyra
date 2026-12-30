@@ -74,3 +74,16 @@ then: `PGRST_URL=http://127.0.0.1:3000 SERVICE_JWT=<local jwt> node supabase/fun
 
 ## Tests
 `node --test supabase/functions/veyra-capture/capture.test.mjs` (also passes under `deno test`).
+
+## Plays sharing a timestamp
+
+`before` is exclusive and Spotify documents no ordering for tied `played_at` values. When the poller
+follows `next`, it asks for `before = oldest + 1` so the boundary timestamp is returned again, and
+drops the repeats. If that returns nothing new, it follows Spotify's own `next` URL.
+
+Not covered, and not verifiable from the documentation:
+
+- more plays at one timestamp than fit on a page (50);
+- ties that fall outside whatever history Spotify is willing to return (community reports say 50 items);
+- the same track twice at the same millisecond, which is stored once;
+- plays that Spotify adds late with a `played_at` older than the saved cursor, which are filtered out.

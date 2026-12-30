@@ -77,6 +77,16 @@ saved="$(psql_query "select state_value->>'cursor' from public.flowforge_sync_st
 if [[ "$saved" != "fresh" ]]; then echo "FAIL: expected fresh cursor, got $saved"; exit 1; fi
 echo "PASS: current owner can commit state"
 
+# A lease that expires after events are inserted but before the commit must not move the cursor,
+# even when nobody else has taken the lease yet.
+psql_query "update public.veyra_capture_leases set expires_at = clock_timestamp() - interval '1 second' where lease_key = 'veyra-capture'"
+late_commit="$(psql_query "select public.veyra_commit_capture_state('veyra-capture', '$owner_c', $next_token, 'veyra_capture', '{\"cursor\":\"late\"}'::jsonb)")"
+if [[ "$late_commit" != "f" ]]; then echo "FAIL: expired lease was allowed to commit"; exit 1; fi
+kept="$(psql_query "select state_value->>'cursor' from public.flowforge_sync_state where state_key='veyra_capture'")"
+if [[ "$kept" != "fresh" ]]; then echo "FAIL: expired commit changed the cursor to $kept"; exit 1; fi
+next_token="$(psql_query "select public.veyra_acquire_capture_lease('veyra-capture', '$owner_c', 120)")"
+echo "PASS: expired owner cannot commit before anyone takes over"
+
 release="$(psql_query "select public.veyra_release_capture_lease('veyra-capture', '$owner_c', $next_token)")"
 if [[ "$release" != "t" ]]; then echo "FAIL: current owner could not release lease"; exit 1; fi
 echo "PASS: current owner can release its own lease"

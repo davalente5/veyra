@@ -139,6 +139,9 @@ async function fetchRecent(ctx, db, state, lease) {
   const items = [];
   const since = state.cursor ? Date.parse(state.cursor) : null;
   let url = `${API}?limit=${PAGE}`, pages = 0;
+  let fallback = null; // Spotify's own next URL, kept while the overlapping one is tried
+  const fetched = new Set();
+  const playKey = i => `${i?.played_at}|${i?.track?.uri}`;
   let reachedCursor = since === null;
   while (url && pages < MAX_PAGES) {
     let data;
@@ -153,12 +156,28 @@ async function fetchRecent(ctx, db, state, lease) {
     }
     pages++;
     const page = data?.items ?? [];
-    items.push(...page);
+    const added = page.filter(i => !fetched.has(playKey(i)));
+    if (fallback && !added.length) { url = fallback; fallback = null; continue; }
+    fallback = null;
+    for (const i of added) fetched.add(playKey(i));
+    items.push(...added);
     const validTimes = page.map(i => Date.parse(i.played_at)).filter(n => !Number.isNaN(n));
     const oldest = validTimes.length ? Math.min(...validTimes) : null;
-    if (since !== null && oldest !== null && oldest <= since) { reachedCursor = true; break; }
+    if (since !== null && oldest !== null && oldest <= since) {
+      reachedCursor = true;
+      // Equal is not enough to stop: more plays with that timestamp may be on the next page.
+      if (oldest < since) break;
+    }
     if (!page.length) break;
     url = typeof data.next === "string" && data.next.startsWith(API) ? data.next : null;
+    // `before` is exclusive, so Spotify's next page would skip plays tied with this
+    // page's oldest one. Ask for one millisecond *above* it and discard the repeats.
+    const overlap = url && oldest !== null ? new URL(url) : null;
+    if (overlap?.searchParams.has("before")) {
+      overlap.searchParams.set("before", String(oldest + 1));
+      fallback = url;
+      url = overlap.href;
+    }
   }
   return { items, pages, reachedCursor };
 }
@@ -220,8 +239,8 @@ async function capture(ctx, db, state, m, lease) {
     } catch (e) {
       if (!(e.status >= 400 && e.status < 500)) throw e;
       for (const row of fresh) { // isolate the bad row instead of losing the batch
+        await renewLease(db, lease); // outside the try: a lost lease is not a bad row
         try {
-          await renewLease(db, lease);
           const done = await db.insertEvents([row]);
           m.inserted += done.length;
           m.duplicate += 1 - done.length;
@@ -254,8 +273,9 @@ export async function handle(req, env, deps = {}) {
     // cannot strand a lease or accidentally increment the fencing token twice.
     const ownerId = crypto.randomUUID();
     const token = await db.acquireLease(ownerId);
+    if (token === null) return Response.json({ status: "skipped", reason: "run_in_progress" });
     if (!Number.isSafeInteger(token) || token <= 0)
-      return Response.json({ status: "skipped", reason: "run_in_progress" });
+      throw new CaptureError("bad_response", "Acquire capture lease: unexpected response");
     lease = { ownerId, token };
 
     try {

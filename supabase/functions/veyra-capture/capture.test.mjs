@@ -10,7 +10,7 @@ const request = (secret = env.POLL_SECRET) => new Request("https://f.test", { me
 
 // In-memory Spotify + PostgREST with the two unique keys the real table has.
 function world() {
-  const w = { events: [], runs: [], state: null, legacyState: null, plays: [], clock: T0 + 10 * 3600_000, sleeps: [], calls: [], faults: [], validRefresh: "refresh-1", rotate: false, pageSize: 50, paging: false, lease: null, fencingToken: 0, acquireGate: null, expireAfterRecent: false };
+  const w = { events: [], runs: [], state: null, legacyState: null, plays: [], clock: T0 + 10 * 3600_000, sleeps: [], calls: [], faults: [], validRefresh: "refresh-1", rotate: false, pageSize: 50, paging: false, lease: null, fencingToken: 0, acquireGate: null, expireAfterRecent: false, expireAfterInsert: false, window: Infinity };
   const json = (body, status = 200, headers) => new Response(body === null ? "" : JSON.stringify(body), { status, headers });
   w.fetch = async (url, init = {}) => {
     const u = new URL(url), method = init.method ?? "GET", table = u.pathname.split("/").pop();
@@ -20,7 +20,7 @@ function world() {
     if (fault) {
       fault.times--;
       if (fault.throw) throw new Error("socket refresh-1 service-s3cret");
-      return json(fault.body ?? { error: "x", detail: "leaky-body" }, fault.status, fault.headers);
+      return json(fault.body !== undefined ? fault.body : { error: "x", detail: "leaky-body" }, fault.status, fault.headers);
     }
     if (name === "token") {
       const sent = new URLSearchParams(init.body).get("refresh_token");
@@ -30,7 +30,7 @@ function world() {
     }
     if (name === "recent") {
       const before = Number(u.searchParams.get("before") ?? Infinity);
-      const all = [...w.plays].sort((a, b) => Date.parse(b.played_at) - Date.parse(a.played_at)).filter(p => !(Date.parse(p.played_at) >= before));
+      const all = [...w.plays].sort((a, b) => Date.parse(b.played_at) - Date.parse(a.played_at)).slice(0, w.window).filter(p => !(Date.parse(p.played_at) >= before));
       const page = all.slice(0, w.pageSize);
       const next = w.paging && all.length > page.length ? `https://api.spotify.com/v1/me/player/recently-played?limit=50&before=${Date.parse(page.at(-1).played_at)}` : null;
       const response = json({ items: page, next });
@@ -90,6 +90,7 @@ function world() {
         if (w.events.some(e => e.dedupe_key === r.dedupe_key)) return json({}, 409);
         w.events.push(r); added.push(r);
       }
+      if (w.expireAfterInsert) { w.lease.expiresAt = w.clock - 1; w.expireAfterInsert = false; }
       return json(added, 201);
     }
     if (name === "GET flowforge_sync_state") {
@@ -370,3 +371,114 @@ test("a window of only skipped items still advances the cursor", async () => {
   const r = await w.run();
   assert.deepEqual([r.status, r.inserted_count, w.state.cursor], ["completed", 0, item(1).played_at]);
 });
+
+const twin = n => ({ ...item(n), track: { ...item(n).track, uri: `spotify:track:${n}-twin`, name: `twin${n}` } });
+const stored = w => w.events.map(e => e.track_uri);
+
+test("multi-page run that reaches the saved checkpoint succeeds", async () => {
+  const w = world();
+  w.plays = range(0, 5); await w.run();
+  w.paging = true; w.pageSize = 10;
+  w.plays = range(0, 30);
+  const r = await w.run();
+  assert.deepEqual([r.status, r.inserted_count, w.events.length, w.state.cursor], ["completed", 25, 30, item(29).played_at]);
+  assert.ok(r.metadata.pages > 1);
+});
+
+test("plays sharing a timestamp across a page boundary are both captured", async () => {
+  const w = world();
+  w.plays = range(0, 3); await w.run();
+  w.paging = true; w.pageSize = 4;
+  w.plays = [...range(0, 8), twin(4)]; // page 1 is 7,6,5,4; the twin of 4 is on the far side
+  const r = await w.run();
+  assert.equal(r.status, "completed");
+  assert.ok(stored(w).includes("spotify:track:4-twin"));
+  assert.equal(w.events.length, 9);
+  assert.equal(r.fetched_count, 9); // the deliberate page overlap is not counted twice
+});
+
+test("a tie at the checkpoint split across pages is still captured", async () => {
+  const w = world();
+  w.plays = range(0, 5); await w.run(); // cursor = item 4
+  w.paging = true; w.pageSize = 4;
+  w.plays = [...range(0, 8), twin(4)]; // page 1 ends exactly on the cursor
+  const r = await w.run();
+  assert.equal(r.status, "completed");
+  assert.ok(stored(w).includes("spotify:track:4-twin"));
+});
+
+test("a page holding only one timestamp does not stall pagination", async () => {
+  const w = world();
+  w.plays = range(0, 2); await w.run();
+  w.paging = true; w.pageSize = 2;
+  w.plays = [...range(0, 4), twin(3)]; // page 1 is entirely the timestamp of item 3
+  const r = await w.run();
+  assert.equal(r.status, "completed");
+  assert.equal(w.events.length, 5);
+});
+
+test("the page overlap never turns an unreachable checkpoint into success", async () => {
+  const w = world();
+  w.plays = range(0, 10); await w.run();
+  const previous = w.state.cursor;
+  w.paging = true; w.window = 50;
+  w.plays = range(0, 90);
+  const r = await w.run();
+  assert.deepEqual([r.metadata.error_code, r.inserted_count, w.state.cursor], ["history_gap", 0, previous]);
+});
+
+test("lease lost after insert: cursor held, next run deduplicates and advances", async () => {
+  const w = world();
+  w.plays = range(0, 3); await w.run();
+  const previous = w.state.cursor;
+  w.plays = range(0, 6);
+  w.expireAfterInsert = true;
+  const lost = await w.run();
+  assert.deepEqual([lost.status, lost.metadata.error_code, w.events.length, w.state.cursor], ["failed", "lease_lost", 6, previous]);
+  const next = await w.run();
+  assert.deepEqual([next.status, next.inserted_count, w.events.length, w.state.cursor], ["completed", 0, 6, item(5).played_at]);
+});
+
+test("a stale worker only reports failure on its own run row", async () => {
+  const w = world();
+  w.plays = range(0, 3);
+  w.runs.push({ id: 99, source: "spotify_recently_played", status: "completed", metadata: { runner: "veyra-capture" } });
+  w.expireAfterInsert = true;
+  await w.run();
+  assert.deepEqual(w.runs.map(r => r.status), ["completed", "failed"]);
+});
+
+test("lease lost while isolating a rejected row is reported as lease_lost", async () => {
+  const w = world();
+  w.plays = range(0, 4);
+  w.plays[0].track.name = "poison"; // batch is rejected, rows are retried one by one
+  w.expireAfterInsert = true; // expires after the first good single-row insert
+  const r = await w.run();
+  assert.deepEqual([r.metadata.error_code, r.metadata.failed, w.state], ["lease_lost", 1, null]);
+});
+
+for (const body of [false, 0, -1, 1.5, "1", {}, []]) {
+  test(`malformed acquire response ${JSON.stringify(body)} is an error, not contention`, async () => {
+    const w = world();
+    w.faults.push({ name: "POST veyra_acquire_capture_lease", times: 1, status: 200, body });
+    const r = await w.run();
+    assert.deepEqual([r.code, r.status], [502, "failed"]);
+    assert.ok(!w.calls.includes("token"));
+  });
+}
+
+test("null acquire response means another run holds the lease", async () => {
+  const w = world();
+  w.faults.push({ name: "POST veyra_acquire_capture_lease", times: 1, status: 200, body: null });
+  assert.equal((await w.run()).reason, "run_in_progress");
+});
+
+for (const rpc of ["renew", "commit"]) for (const body of [false, null, "true", 1, {}, [true]]) {
+  test(`${rpc} response ${JSON.stringify(body)} fails closed`, async () => {
+    const w = world();
+    w.plays = range(0, 2);
+    w.faults.push({ name: rpc === "renew" ? "POST veyra_renew_capture_lease" : "POST veyra_commit_capture_state", times: 99, status: 200, body });
+    const r = await w.run();
+    assert.deepEqual([r.status, r.metadata.error_code, w.state?.cursor, w.events.length], ["failed", "lease_lost", undefined, rpc === "renew" ? 0 : 2]);
+  });
+}
