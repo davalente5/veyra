@@ -631,3 +631,11 @@ test("a play that appears late, older than the cursor, is captured exactly once"
   const again = await w.run();
   assert.deepEqual([again.inserted_count, w.events.length], [0, 5]);
 });
+
+test("accepts the Vault-held scheduler secret only when the database confirms it", async () => {
+  const env = { SUPABASE_URL: "http://db", SUPABASE_SERVICE_ROLE_KEY: "k" };
+  const call = answer => handle(new Request("http://f", { method: "POST", headers: { "x-poll-secret": "a".repeat(64) } }), env,
+    { fetch: async () => new Response(JSON.stringify(answer)), sleep: async () => {} });
+  assert.equal((await call(false)).status, 401);
+  assert.equal((await call(true)).status, 500); // authorised, then stops on missing Spotify configuration
+});
