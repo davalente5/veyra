@@ -10,7 +10,7 @@ const request = (secret = env.POLL_SECRET) => new Request("https://f.test", { me
 
 // In-memory Spotify + PostgREST with the two unique keys the real table has.
 function world() {
-  const w = { events: [], runs: [], state: null, legacyState: null, plays: [], clock: T0 + 10 * 3600_000, sleeps: [], calls: [], faults: [], validRefresh: "refresh-1", rotate: false, pageSize: 50, paging: false, lease: null, fencingToken: 0, acquireGate: null };
+  const w = { events: [], runs: [], state: null, legacyState: null, plays: [], clock: T0 + 10 * 3600_000, sleeps: [], calls: [], faults: [], validRefresh: "refresh-1", rotate: false, pageSize: 50, paging: false, lease: null, fencingToken: 0, acquireGate: null, expireAfterRecent: false };
   const json = (body, status = 200, headers) => new Response(body === null ? "" : JSON.stringify(body), { status, headers });
   w.fetch = async (url, init = {}) => {
     const u = new URL(url), method = init.method ?? "GET", table = u.pathname.split("/").pop();
@@ -33,7 +33,12 @@ function world() {
       const all = [...w.plays].sort((a, b) => Date.parse(b.played_at) - Date.parse(a.played_at)).filter(p => !(Date.parse(p.played_at) >= before));
       const page = all.slice(0, w.pageSize);
       const next = w.paging && all.length > page.length ? `https://api.spotify.com/v1/me/player/recently-played?limit=50&before=${Date.parse(page.at(-1).played_at)}` : null;
-      return json({ items: page, next });
+      const response = json({ items: page, next });
+      if (w.expireAfterRecent) {
+        w.lease.expiresAt = w.clock - 1;
+        w.expireAfterRecent = false;
+      }
+      return response;
     }
     const body = init.body ? JSON.parse(init.body) : null;
     const q = u.searchParams;
@@ -245,6 +250,17 @@ test("two simultaneous pollers cannot both acquire the capture lease", async () 
   assert.equal(results.filter(r => r.reason === "run_in_progress").length, 1);
   assert.equal(w.runs.length, 1);
   assert.equal(w.events.length, 4);
+});
+
+test("lease expiry during a Spotify request prevents event and cursor commits", async () => {
+  const w = world();
+  w.plays = range(0, 3);
+  w.expireAfterRecent = true;
+  const r = await w.run();
+  assert.equal(r.status, "failed");
+  assert.equal(r.metadata.error_code, "lease_lost");
+  assert.equal(w.events.length, 0);
+  assert.equal(w.state, null);
 });
 
 test("stores a rotated refresh token encrypted and uses it next time", async () => {
