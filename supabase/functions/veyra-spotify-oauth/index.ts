@@ -73,7 +73,15 @@ Deno.serve(async (req: Request) => {
       state,
       show_dialog: "true",
     }).toString();
-    return Response.redirect(authorize.toString(), 302);
+    return new Response(null, {
+      status: 302,
+      headers: {
+        location: authorize.toString(),
+        "set-cookie": `veyra_oauth_state=${state}; HttpOnly; Secure; SameSite=Lax; Path=/functions/v1/veyra-spotify-oauth; Max-Age=600`,
+        "cache-control": "no-store",
+        "referrer-policy": "no-referrer",
+      },
+    });
   }
   if (url.pathname.endsWith("/callback")) {
     const cfg = config();
@@ -82,7 +90,10 @@ Deno.serve(async (req: Request) => {
     if (error) return html("Spotify authorisation cancelled", "Spotify did not grant permission. No credentials were stored.", 400);
     const code = url.searchParams.get("code");
     const state = url.searchParams.get("state");
-    if (!code || !state || state.length > 256) return html("Invalid authorisation response", "The callback was missing required information. Start again from Veyra.", 400);
+    const cookie = req.headers.get("cookie") ?? "";
+    const browserState = cookie.split(";").map(v => v.trim()).find(v => v.startsWith("veyra_oauth_state="))?.slice("veyra_oauth_state=".length);
+    if (!code || !state || state.length > 256 || !browserState || browserState !== state)
+      return html("Invalid authorisation response", "The browser session could not be verified. Start again from Veyra.", 400);
     const stateHash = await hash(state);
     const consumed = await db(`veyra_spotify_oauth_states?state_hash=eq.${encodeURIComponent(stateHash)}&consumed_at=is.null&expires_at=gt.${encodeURIComponent(new Date().toISOString())}`, {
       method: "PATCH",
@@ -125,7 +136,9 @@ Deno.serve(async (req: Request) => {
         updated_at: new Date().toISOString(),
       }),
     });
-    return html("Veyra connected to Spotify", "Your Spotify account was verified and the refresh token was encrypted before storage. You may close this page.");
+    const response = html("Veyra connected to Spotify", "Your Spotify account was verified and the refresh token was encrypted before storage. You may close this page.");
+    response.headers.append("set-cookie", "veyra_oauth_state=; HttpOnly; Secure; SameSite=Lax; Path=/functions/v1/veyra-spotify-oauth; Max-Age=0");
+    return response;
   }
   if (url.pathname.endsWith("/health")) return json({ ok: true, configured: Boolean(config()) });
   return new Response("Not found", { status: 404 });
