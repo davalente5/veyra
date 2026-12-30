@@ -137,6 +137,9 @@ async function accessToken(ctx, db, state, lease) {
   if (!credential?.encrypted_refresh_token)
     throw new CaptureError("reauthorization_required", "Connect Spotify through Veyra's OAuth page before capture");
   const refresh = await open(env.TOKEN_KEY, credential.encrypted_refresh_token);
+  const origin = await sha(refresh);
+  if (state.needs_reauth === origin)
+    throw new CaptureError("reauthorization_required", "Spotify re-authorisation required: reconnect Spotify through Veyra");
   try {
     const out = await request(ctx, "Spotify token", TOKEN_URL, {
       method: "POST",
@@ -144,6 +147,7 @@ async function accessToken(ctx, db, state, lease) {
       body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refresh }).toString(),
     }, { deadlineAt: ctx.spotifyDeadlineAt });
     if (!out?.access_token) throw new CaptureError("bad_response", "Spotify token: no access token");
+    delete state.needs_reauth;
     if (out.refresh_token && out.refresh_token !== refresh) {
       credential.encrypted_refresh_token = await seal(env.TOKEN_KEY, out.refresh_token);
       credential.updated_at = new Date(ctx.now()).toISOString();
@@ -152,8 +156,10 @@ async function accessToken(ctx, db, state, lease) {
     }
     return out.access_token;
   } catch (e) {
-    if (e.code === "invalid_grant")
+    if (e.code === "invalid_grant") {
+      state.needs_reauth = origin;
       throw new CaptureError("reauthorization_required", "Spotify re-authorisation required: reconnect Spotify through Veyra");
+    }
     throw e;
   }
 }
