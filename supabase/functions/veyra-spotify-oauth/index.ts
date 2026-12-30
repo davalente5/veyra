@@ -18,8 +18,8 @@ const encrypt = async (secret: string, value: string) => {
   return { iv: b64(iv), data: b64(new Uint8Array(data)) };
 };
 const html = (title: string, message: string, status = 200) => new Response(
-  `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title></head><body style="font:16px system-ui;max-width:38rem;margin:12vh auto;padding:1.5rem;background:#111;color:#fff"><h1>${title}</h1><p>${message}</p><p>You can close this page and return to Veyra.</p></body></html>`,
-  { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" } },
+  `${title}\\n\\n${message}\\n\\nYou can close this page and return to Veyra.`,
+  { status, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" } },
 );
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { "cache-control": "no-store" } });
 async function db(path: string, init: RequestInit = {}) {
@@ -136,9 +136,7 @@ Deno.serve(async (req: Request) => {
         updated_at: new Date().toISOString(),
       }),
     });
-    const response = html("Veyra connected to Spotify", "Your Spotify account was verified and the refresh token was encrypted before storage. You may close this page.");
-    response.headers.append("set-cookie", "veyra_oauth_state=; HttpOnly; Secure; SameSite=Lax; Path=/functions/v1/veyra-spotify-oauth; Max-Age=0");
-    return response;
+    return json({ ok: true, connected: true, message: "Your Spotify account was verified and the refresh token was encrypted before storage. You may close this page." }, 200);
   }
   if (url.pathname.endsWith("/health") && req.method === "GET") return json({ ok: true, configured: Boolean(config()) });
   return new Response("Not found", { status: 404 });
