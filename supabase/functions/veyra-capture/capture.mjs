@@ -10,6 +10,7 @@ const MAX_PAGES = 5;
 const ATTEMPTS = 3;
 const SHORT_WAIT_S = 10; // longer Retry-After values are deferred to a later run
 const STALE_MS = 5 * 60_000;
+const LEASE_TTL_S = 120;
 
 export class CaptureError extends Error {
   constructor(code, message, extra = {}) { super(message); this.code = code; Object.assign(this, extra); }
@@ -68,8 +69,11 @@ function store(ctx) {
   const call = (label, path, init, opts) => request(ctx, label, `${rest}/${path}`, init, opts);
   return {
     get: (label, path) => call(label, path, { headers: headers() }),
+    acquireLease: ownerId => call("Acquire capture lease", "rpc/veyra_acquire_capture_lease", { method: "POST", headers: headers(), body: JSON.stringify({ p_lease_key: RUNNER, p_owner_id: ownerId, p_ttl_seconds: LEASE_TTL_S }) }),
+    renewLease: lease => call("Renew capture lease", "rpc/veyra_renew_capture_lease", { method: "POST", headers: headers(), body: JSON.stringify({ p_lease_key: RUNNER, p_owner_id: lease.ownerId, p_fencing_token: lease.token, p_ttl_seconds: LEASE_TTL_S }) }),
+    releaseLease: lease => call("Release capture lease", "rpc/veyra_release_capture_lease", { method: "POST", headers: headers(), body: JSON.stringify({ p_lease_key: RUNNER, p_owner_id: lease.ownerId, p_fencing_token: lease.token }) }, { attempts: 1 }),
+    saveState: (value, lease) => call("Save fenced state", "rpc/veyra_commit_capture_state", { method: "POST", headers: headers(), body: JSON.stringify({ p_lease_key: RUNNER, p_owner_id: lease.ownerId, p_fencing_token: lease.token, p_state_key: STATE_KEY, p_state_value: value }) }),
     insertEvents: rows => call("Insert", "listening_events?on_conflict=event_key", { method: "POST", headers: headers("resolution=ignore-duplicates,return=representation"), body: JSON.stringify(rows) }),
-    saveState: value => call("Save state", "flowforge_sync_state?on_conflict=state_key", { method: "POST", headers: headers("resolution=merge-duplicates,return=minimal"), body: JSON.stringify({ state_key: STATE_KEY, state_value: value, updated_at: new Date(ctx.now()).toISOString() }) }),
     // Not retried: a lost response would create a second run row.
     startRun: row => call("Start run", "flowforge_sync_runs", { method: "POST", headers: headers("return=representation"), body: JSON.stringify(row) }, { attempts: 1 }),
     patchRuns: (filter, patch) => call("Update run", `flowforge_sync_runs?source=eq.${SOURCE}&metadata->>runner=eq.${RUNNER}&${filter}`, { method: "PATCH", headers: headers("return=minimal"), body: JSON.stringify(patch) }),
@@ -97,8 +101,14 @@ export function normalise(items) {
   return { rows: [...rows.values()].sort((a, b) => a.played_at.localeCompare(b.played_at)), invalid, unsupported };
 }
 
-async function accessToken(ctx, db, state) {
+async function renewLease(db, lease) {
+  const renewed = await db.renewLease(lease);
+  if (renewed !== true) throw new CaptureError("lease_lost", "Capture lease expired or was taken by another run");
+}
+
+async function accessToken(ctx, db, state, lease) {
   const { env } = ctx;
+  await renewLease(db, lease);
   const origin = await sha(env.SPOTIFY_REFRESH_TOKEN); // a new secret means the owner re-authorised
   const rotated = state.token?.origin === origin;
   const refresh = rotated ? await open(env.TOKEN_KEY, state.token) : env.SPOTIFY_REFRESH_TOKEN;
@@ -114,7 +124,7 @@ async function accessToken(ctx, db, state) {
     if (out.refresh_token && out.refresh_token !== refresh) {
       // The old token may already be dead, so persist the new one before doing anything else.
       state.token = { origin, ...(await seal(env.TOKEN_KEY, out.refresh_token)) };
-      await db.saveState(state);
+      if (await db.saveState(state, lease) !== true) throw new CaptureError("lease_lost", "Could not persist rotated Spotify token under the active lease");
     }
     return out.access_token;
   } catch (e) {
@@ -123,8 +133,8 @@ async function accessToken(ctx, db, state) {
   }
 }
 
-async function fetchRecent(ctx, db, state) {
-  let token = await accessToken(ctx, db, state);
+async function fetchRecent(ctx, db, state, lease) {
+  let token = await accessToken(ctx, db, state, lease);
   let refreshed = false;
   const items = [];
   const since = state.cursor ? Date.parse(state.cursor) : null;
@@ -133,11 +143,12 @@ async function fetchRecent(ctx, db, state) {
   while (url && pages < MAX_PAGES) {
     let data;
     try {
+      await renewLease(db, lease);
       data = await request(ctx, "Spotify recently-played", url, { headers: { authorization: `Bearer ${token}` } });
     } catch (e) {
       if (e.status !== 401 || refreshed) throw e;
       refreshed = true;
-      token = await accessToken(ctx, db, state);
+      token = await accessToken(ctx, db, state, lease);
       continue;
     }
     pages++;
@@ -152,14 +163,14 @@ async function fetchRecent(ctx, db, state) {
   return { items, pages, reachedCursor };
 }
 
-async function capture(ctx, db, state, m) {
+async function capture(ctx, db, state, m, lease) {
   // Migrate the existing Make checkpoint on first run; do not invent a cursor.
   if (!state.cursor) {
     const legacy = await db.get("Load legacy checkpoint", "flowforge_sync_state?select=state_value&state_key=eq.spotify_recently_played");
     const baseline = legacy?.[0]?.state_value?.last_played_at;
     if (baseline && !Number.isNaN(Date.parse(baseline))) state.cursor = new Date(baseline).toISOString();
   }
-  const { items, pages, reachedCursor } = await fetchRecent(ctx, db, state);
+  const { items, pages, reachedCursor } = await fetchRecent(ctx, db, state, lease);
   m.fetched = items.length;
   m.pages = pages;
   if (!reachedCursor) {
@@ -185,6 +196,7 @@ async function capture(ctx, db, state, m) {
   }
 
   // The imported history covers its whole range under other keys.
+  await renewLease(db, lease);
   const last = await db.get("History cutoff", `listening_events?select=played_at&source=eq.spotify_extended_history&order=played_at.desc&limit=1`);
   const cutoff = last?.[0] ? Date.parse(last[0].played_at) : 0;
   const recent = rows.filter(r => Date.parse(r.played_at) > cutoff);
@@ -193,12 +205,14 @@ async function capture(ctx, db, state, m) {
 
   // Match on instant + track, because Make and the backfill RPC may format the same time differently.
   const range = `played_at=gte.${encodeURIComponent(recent[0].played_at)}&played_at=lte.${encodeURIComponent(recent.at(-1).played_at)}`;
+  await renewLease(db, lease);
   const stored = await db.get("Existing plays", `listening_events?select=played_at,track_uri&source=eq.${SOURCE}&${range}&limit=1000`);
   const seen = new Set((stored ?? []).map(r => `${Date.parse(r.played_at)}|${r.track_uri}`));
   const fresh = recent.filter(r => !seen.has(`${Date.parse(r.played_at)}|${r.track_uri}`));
   m.duplicate += recent.length - fresh.length;
 
   if (fresh.length) {
+    await renewLease(db, lease);
     try {
       const done = await db.insertEvents(fresh);
       m.inserted = done.length;
@@ -207,6 +221,7 @@ async function capture(ctx, db, state, m) {
       if (!(e.status >= 400 && e.status < 500)) throw e;
       for (const row of fresh) { // isolate the bad row instead of losing the batch
         try {
+          await renewLease(db, lease);
           const done = await db.insertEvents([row]);
           m.inserted += done.length;
           m.duplicate += 1 - done.length;
@@ -233,35 +248,58 @@ export async function handle(req, env, deps = {}) {
   const iso = ms => new Date(ms).toISOString();
   const started = ctx.now();
   const m = { fetched: 0, inserted: 0, duplicate: 0, failed: 0, invalid: 0, unsupported: 0, before_cutoff: 0, pages: 0 };
+  let lease = null;
   try {
-    const state = (await db.get("Load state", `flowforge_sync_state?select=state_value&state_key=eq.${STATE_KEY}`))?.[0]?.state_value ?? {};
-    // A run still "running" after five minutes was killed mid-way. The cursor did not move, so this run recovers it.
-    await db.patchRuns(`status=eq.running&started_at=lt.${encodeURIComponent(iso(started - STALE_MS))}`, { status: "failed", finished_at: iso(started), error_message: "interrupted" });
-    const active = await db.get("Active runs", `flowforge_sync_runs?select=id&source=eq.${SOURCE}&status=eq.running&metadata->>runner=eq.${RUNNER}&limit=1`);
-    if (active?.length) return Response.json({ status: "skipped", reason: "run_in_progress" });
-    if (state.blocked_until && Date.parse(state.blocked_until) > started) return Response.json({ status: "skipped", reason: "rate_limited", until: state.blocked_until });
+    // The owner ID is stable across safe acquisition retries, so a lost response
+    // cannot strand a lease or accidentally increment the fencing token twice.
+    const ownerId = crypto.randomUUID();
+    const token = await db.acquireLease(ownerId);
+    if (!Number.isSafeInteger(token) || token <= 0)
+      return Response.json({ status: "skipped", reason: "run_in_progress" });
+    lease = { ownerId, token };
 
-    const [run] = await db.startRun({ source: SOURCE, status: "running", started_at: iso(started), metadata: { runner: RUNNER } });
-    let status = "completed", error = null, code = null;
     try {
-      await capture(ctx, db, state, m);
-      delete state.blocked_until;
-    } catch (e) {
-      status = "failed";
-      code = e instanceof CaptureError ? e.code : "internal";
-      error = e instanceof CaptureError ? e.message : "internal error";
-      if (e.retryAfter) state.blocked_until = iso(ctx.now() + e.retryAfter * 1000);
+      const state = (await db.get("Load state", `flowforge_sync_state?select=state_value&state_key=eq.${STATE_KEY}`))?.[0]?.state_value ?? {};
+      // Only the lease owner may recover old run rows or start a new run.
+      await db.patchRuns(`status=eq.running&started_at=lt.${encodeURIComponent(iso(started - STALE_MS))}`, { status: "failed", finished_at: iso(started), error_message: "interrupted" });
+      if (state.blocked_until && Date.parse(state.blocked_until) > started)
+        return Response.json({ status: "skipped", reason: "rate_limited", until: state.blocked_until });
+
+      const [run] = await db.startRun({ source: SOURCE, status: "running", started_at: iso(started), metadata: { runner: RUNNER } });
+      let status = "completed", error = null, code = null;
+      try {
+        await capture(ctx, db, state, m, lease);
+        delete state.blocked_until;
+      } catch (e) {
+        status = "failed";
+        code = e instanceof CaptureError ? e.code : "internal";
+        error = e instanceof CaptureError ? e.message : "internal error";
+        if (e.retryAfter) state.blocked_until = iso(ctx.now() + e.retryAfter * 1000);
+      }
+      if (status === "completed") state.last_success = iso(ctx.now());
+
+      try {
+        if (await db.saveState(state, lease) !== true)
+          throw new CaptureError("lease_lost", "Capture lease expired before state could be committed");
+      } catch (e) {
+        status = "failed";
+        code = e instanceof CaptureError ? e.code : "state_commit_failed";
+        error = e instanceof CaptureError ? e.message : "Could not commit capture state";
+      }
+
+      const { fetched, inserted, duplicate, oldest, newest, ...rest } = m;
+      const result = {
+        status, finished_at: iso(ctx.now()), fetched_count: fetched, inserted_count: inserted, duplicate_count: duplicate,
+        oldest_played_at: oldest ?? null, newest_played_at: newest ?? null, error_message: error,
+        metadata: { runner: RUNNER, error_code: code, skipped: rest.invalid + rest.unsupported + rest.before_cutoff, possible_gap: Boolean(rest.gap), ...rest },
+      };
+      await db.patchRuns(`id=eq.${run.id}`, result);
+      return Response.json(result, { status: status === "completed" ? 200 : 502 });
+    } finally {
+      // A failed release is safe: the lease expires automatically and every state
+      // write is fenced, so a later owner cannot be overwritten by this run.
+      await db.releaseLease(lease).catch(() => {});
     }
-    if (status === "completed") state.last_success = iso(ctx.now());
-    await db.saveState(state);
-    const { fetched, inserted, duplicate, oldest, newest, ...rest } = m;
-    const result = {
-      status, finished_at: iso(ctx.now()), fetched_count: fetched, inserted_count: inserted, duplicate_count: duplicate,
-      oldest_played_at: oldest ?? null, newest_played_at: newest ?? null, error_message: error,
-      metadata: { runner: RUNNER, error_code: code, skipped: rest.invalid + rest.unsupported + rest.before_cutoff, possible_gap: Boolean(rest.gap), ...rest },
-    };
-    await db.patchRuns(`id=eq.${run.id}`, result);
-    return Response.json(result, { status: status === "completed" ? 200 : 502 });
   } catch (e) {
     console.error("veyra-capture:", e instanceof CaptureError ? e.message : "internal error");
     return Response.json({ status: "failed", error: "storage unavailable" }, { status: 502 });
