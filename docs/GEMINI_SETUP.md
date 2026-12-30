@@ -145,6 +145,71 @@ Some Antigravity Web / Remote Agents environments may not expose the native **Ad
 
 The existing key labelled `Claude Web MCP v5` can technically authenticate another client while it remains active. Reusing it means Claude and Antigravity share one key record, so their use cannot be distinguished in Veyra's key audit metadata. A separately labelled Antigravity key is preferable for long-term separation, but is not required for this initial connection.
 
+
+## Connect Spotify to Antigravity through the existing Make account
+
+The ChatGPT Spotify connection does not transfer to Antigravity. The Veyra MCP server also does not expose direct Spotify account controls. The existing Make account already has a healthy Spotify OAuth connection used by the Veyra capture scenarios, so the preferred next step is a **restricted Make MCP Toolbox** rather than giving Antigravity a raw Spotify refresh token.
+
+Current verified Make state (2026-12-30):
+- Spotify connection: healthy.
+- Supabase connection: healthy.
+- `FlowForge | Live Spotify Capture` (7632594): active hourly polling scenario. Keep it out of any agent toolbox.
+- `FlowForge | Spotify Gap Backfill` (7635142): active on-demand scenario, but it writes listening events to production. Do not expose it to an agent until explicitly approved.
+- No Make MCP Toolbox currently exists.
+
+Recommended setup:
+1. In Make, open the existing team `My Team` and go to **MCP Toolboxes**.
+2. Create a toolbox named `Veyra Agent Tools`.
+3. Do not add the live capture or gap-backfill scenario.
+4. First create narrow, on-demand Spotify wrapper scenarios with declared inputs and outputs. Start with read-only actions: current playback, available devices, queue, recently played, playlist library, playlist contents, and catalog search.
+5. Add playback and playlist write actions only as separate, clearly labelled tools after read-only validation. Before any playlist edit, call Veyra's before-edit snapshot workflow and verify that the snapshot completed.
+6. Do not expose a generic arbitrary-URL Spotify API shell with unrestricted methods. Use endpoint-specific wrappers and validate playlist IDs, track URIs, paging, and allowed methods.
+7. Add only the approved scenarios to the toolbox, mark each read/write correctly, create a dedicated toolbox API key, and connect the toolbox to Antigravity as a remote Streamable HTTP MCP server using the generated URL and `Authorization: Bearer <toolbox-key>` header.
+8. In Antigravity, keep tool permissions in Ask mode initially. Do not set a global `mcp(*)` full-access rule.
+
+If Make's toolbox feature is unavailable for this organization, use a dedicated Spotify MCP server with Spotify OAuth Authorization Code with PKCE. Do not put Spotify client secrets or refresh tokens in prompts, GitHub, or browser-visible code.
+
+Spotify scopes should be the minimum needed for the chosen tools. For the desired read and control workflow, likely scopes include:
+- Read playback: `user-read-playback-state`, `user-read-currently-playing`
+- Control playback: `user-modify-playback-state`
+- Read listening history: `user-read-recently-played`
+- Read playlists: `playlist-read-private`, `playlist-read-collaborative`
+- Edit playlists: `playlist-modify-private`, `playlist-modify-public`
+- Optional library and top-list analytics: `user-library-read`, `user-library-modify`, `user-top-read`
+
+Do not request email/profile scopes unless a concrete feature needs them. Spotify's Authorization Code with PKCE flow is designed for browser, desktop, and mobile clients that cannot safely hold a client secret. See:
+- https://developer.spotify.com/documentation/web-api/concepts/authorization
+- https://developer.spotify.com/documentation/web-api/concepts/authorization-code-pkce
+- https://developer.spotify.com/documentation/web-api/concepts/scopes
+
+## Connect stats.fm as a separate read-only data source
+
+stats.fm is not the same service as Spotify and its profile data is not automatically part of Veyra. The known public profile is:
+- Username: `demavid`
+- Profile: https://stats.fm/demavid
+
+Use stats.fm's public API only for profile/stream data that the account's privacy settings make public. No stats.fm password, Spotify token, or private session cookie should be supplied to an agent. The stats.fm API documents user profile and stream endpoints at https://prod-api-k8s.stats.fm/swagger/.
+
+Ask the agent to:
+1. Resolve the public profile for `demavid` and verify the returned profile identity before reading streams.
+2. Retrieve the profile's lifetime totals and the stream pages around the Extended Streaming History export boundary (2026-12-27 23:13:14 UTC).
+3. Compare records by stable track identity and timestamps, not only lifetime totals.
+4. Explain the 3,696-event difference previously observed between stats.fm and Veyra's over-30-second count. Separate definition/filter differences from missing events.
+5. Treat stats.fm duration values as a separate metric unless their provenance is proven. Never copy inferred timestamp gaps into Veyra's `ms_played`.
+6. Record rate limits, pagination, privacy restrictions, and any API route that fails. Do not scrape private account data or bypass access controls.
+
+## Other Veyra service connections
+
+Connect only services that add a concrete capability:
+- **GitHub:** repository-scoped access to `davalente5/veyra`; read first, then branch/PR write permissions if needed. Never grant unrelated repositories or organization-wide access.
+- **Dropbox:** read access to `/Veyra` for the canonical archive and project files. Do not allow deletion, overwrite, or sharing by default.
+- **Supabase:** keep Veyra MCP as the primary agent interface. Direct Supabase MCP is optional and should be project-scoped; never give agents a service-role key.
+- **Floot:** connect only for the existing unpublished Veyra dashboard project and only when a concrete task requires it. Keep it unpublished until authentication and real-data tests pass.
+- **Vercel / Replit / Lovable:** do not create duplicate deployments or databases. Connect only when a deliberate source/deployment path is selected. Preserve the existing Supabase project.
+
+Antigravity's official MCP guide supports custom remote Streamable HTTP servers and custom `Authorization: Bearer` headers. Keep the agent's per-tool approval prompts enabled for write operations:
+https://antigravity.google/docs/mcp/
+
 ## Troubleshooting
 
 - `401 Unauthorized`: the API key is missing, incorrect, revoked, or sent under the wrong header. Use `Authorization: Bearer <key>`. Antigravity's live test on 2026-12-30 found `x-api-key` returned HTTP 401 while `Authorization: Bearer` returned HTTP 200.
