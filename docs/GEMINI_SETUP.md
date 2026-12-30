@@ -17,7 +17,7 @@ The deployed Veyra MCP service is active and speaks MCP over Streamable HTTP:
 
 - Endpoint: `https://vtgulubfqowbbsafpigh.supabase.co/functions/v1/veyra-mcp`
 - Health check: append `/health`
-- Authentication: send the Veyra MCP API key in the `x-api-key` HTTP header.
+- Authentication: send the Veyra MCP API key in the `Authorization: Bearer <key>` HTTP header. This was verified by Antigravity's live connection test on 2026-12-30.
 - The server exposes allowlisted Veyra tools for health, listening history, analytics, playlists/snapshots, import/sync status, project map, and durable task queue operations.
 
 The server does **not** expose arbitrary SQL, raw listening-history export, credential management, Make scenario mutation, or production deployment. Connect other services separately only when needed.
@@ -40,8 +40,8 @@ Official guide: https://antigravity.google/docs/migration/claude-code/
    `https://vtgulubfqowbbsafpigh.supabase.co/functions/v1/veyra-mcp`
 6. Name it `veyra`.
 7. Add an extra HTTP header:
-   - Name: `x-api-key`
-   - Value: your Veyra MCP API key
+   - Name: `Authorization`
+   - Value: `Bearer ` followed by your Veyra MCP API key
 8. Save, then confirm the server shows connected and its tools are available.
 
 Never paste the API key into a chat, issue, pull request, source file, or shared screenshot. If you cannot locate the existing plaintext key, do not try to recover it from the database: Veyra stores only hashes. Ask the Veyra maintainer to provision a fresh key through a secure one-time delivery path.
@@ -62,7 +62,7 @@ Add this entry, preserving any existing `mcpServers` entries:
     "veyra": {
       "serverUrl": "https://vtgulubfqowbbsafpigh.supabase.co/functions/v1/veyra-mcp",
       "headers": {
-        "x-api-key": "PASTE_YOUR_VEYRA_MCP_KEY_HERE"
+        "Authorization": "Bearer PASTE_YOUR_VEYRA_MCP_KEY_HERE"
       },
       "timeoutSeconds": 600
     }
@@ -137,16 +137,16 @@ Some Antigravity Web / Remote Agents environments may not expose the native **Ad
 1. In the secure credential card, set the environment-variable name to `VEYRA_MCP_API_KEY`.
 2. Paste the existing active Veyra MCP key into the secret-value field. Do this only inside the secure credential UI, never in a chat prompt.
 3. Restrict the credential to the Veyra Supabase hostname `vtgulubfqowbbsafpigh.supabase.co` if the card offers destination restrictions.
-4. Ensure the actual MCP HTTP request sends the secret as the `x-api-key` header. The environment-variable name by itself does not authenticate a request; the header must be present on the request to:
+4. Ensure the actual MCP HTTP request sends the secret as `Authorization: Bearer <key>`. The environment-variable name by itself does not authenticate a request; the header must be present on the request to:
    `https://vtgulubfqowbbsafpigh.supabase.co/functions/v1/veyra-mcp`
 5. Ask the Web agent to make a minimal health/tool-list request and report the HTTP status and available MCP tools. Do not ask it to print, echo, log, or reveal the credential.
 
-**Important:** Saving a credential card is not proof that an MCP server has been registered or connected. A successful authenticated MCP handshake and tool listing are the verification. If the Web environment cannot attach the `x-api-key` header to MCP requests, stop there and use the native Antigravity App or CLI configuration above instead. Do not send the key in a normal prompt, URL, query string, or request body.
+**Important:** Saving a credential card is not proof that an MCP server has been registered or connected. A successful authenticated MCP handshake and tool listing are the verification. If the Web environment cannot attach the `Authorization: Bearer` header to MCP requests, stop there and use the native Antigravity App or CLI configuration above instead. Do not send the key in a normal prompt, URL, query string, or request body.
 
 The existing key labelled `Claude Web MCP v5` can technically authenticate another client while it remains active. Reusing it means Claude and Antigravity share one key record, so their use cannot be distinguished in Veyra's key audit metadata. A separately labelled Antigravity key is preferable for long-term separation, but is not required for this initial connection.
 
 ## Troubleshooting
 
-- `401 Unauthorized`: the API key is missing, incorrect, revoked, or sent under the wrong header. Use `x-api-key`, not `Authorization`, for this Veyra server.
+- `401 Unauthorized`: the API key is missing, incorrect, revoked, or sent under the wrong header. Use `Authorization: Bearer <key>`. Antigravity's live test on 2026-12-30 found `x-api-key` returned HTTP 401 while `Authorization: Bearer` returned HTTP 200.
 - No tools listed: verify the exact endpoint, Streamable HTTP transport, and that the health endpoint returns the Veyra service status.
 - Do not share the key in chat to troubleshoot. Rotate/provision it through a secure channel instead.
