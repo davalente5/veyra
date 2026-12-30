@@ -27,7 +27,8 @@ async function countTable(base: string, key: string, table: string) {
     headers: { apikey: key, Authorization: `Bearer ${key}`, Prefer: "count=exact", Range: "0-0" },
   });
   if (!r.ok) return { error: `HTTP ${r.status}` };
-  const total = Number((r.headers.get("content-range") || "").split("/").pop());
+  const range = r.headers.get("content-range") || "";
+  const total = Number(range.split("/").pop());
   return Number.isFinite(total) ? total : null;
 }
 async function latestEvent(base: string, key: string) {
@@ -46,7 +47,13 @@ async function handleTool(name: string, args: Record<string, unknown>) {
     const tables = ["listening_events", "veyra_playlist_registry", "veyra_playlist_snapshots", "veyra_playlist_snapshot_items"];
     const counts = await Promise.all(tables.map(async (t) => [t, await countTable(base, key, t)]));
     const latest = await latestEvent(base, key);
-    return { project: "Veyra", supabase_project_ref: "vtgulubfqowbbsafpigh", counts: Object.fromEntries(counts), latest_stored_event: latest, access: "Read-only allowlisted overview. No arbitrary SQL or writes are exposed." };
+    return {
+      project: "Veyra",
+      supabase_project_ref: "vtgulubfqowbbsafpigh",
+      counts: Object.fromEntries(counts),
+      latest_stored_event: latest,
+      access: "Read-only allowlisted overview. No arbitrary SQL or writes are exposed.",
+    };
   }
   if (name === "statsfm_lookup_profile") {
     const username = String(args.username || "demavid").replace(/^@/, "").trim();
@@ -56,7 +63,13 @@ async function handleTool(name: string, args: Record<string, unknown>) {
     const body = await r.text();
     let parsed: unknown;
     try { parsed = JSON.parse(body); } catch { parsed = body.slice(0, 1200); }
-    return { username, endpoint_tested: url, http_status: r.status, result: parsed, note: "A successful username lookup is not proof of private listening-history access. Further endpoints must be tested separately." };
+    return {
+      username,
+      endpoint_tested: url,
+      http_status: r.status,
+      result: parsed,
+      note: "A successful username lookup is not proof of private listening-history access. Further endpoints must be tested separately and only within stats.fm's permitted access model.",
+    };
   }
   if (name === "statsfm_probe_user_id") {
     const userId = String(args.user_id || "").trim();
@@ -75,7 +88,7 @@ async function handleTool(name: string, args: Record<string, unknown>) {
         return { url, status: r.status, result: data };
       } catch (e) { return { url, error: String(e) }; }
     }));
-    return { user_id: userId, results, note: "Read-only endpoint probes only. Authentication and privacy restrictions remain in force." };
+    return { user_id: userId, results, note: "Read-only endpoint probes only. Authentication/privacy restrictions remain in force." };
   }
   throw new Error("Unknown tool.");
 }
@@ -84,28 +97,40 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method === "GET") return json({ name: "Veyra Claude Bridge", version: "0.1.0", protocol: VERSION, status: "running", authentication: "Bearer token required for MCP requests" });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
+
   const expected = Deno.env.get("VEYRA_MCP_TOKEN");
   if (!expected) return json({ error: "Bridge is not activated. Configure VEYRA_MCP_TOKEN in Supabase Edge Function secrets." }, 503);
   const auth = req.headers.get("authorization") || "";
   const supplied = auth.startsWith("Bearer ") ? auth.slice(7) : "";
   if (!supplied || supplied.length !== expected.length || supplied !== expected) return json({ error: "Unauthorized" }, 401);
+
   let body: any;
   try { body = await req.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
   if (body.method === "notifications/initialized") return new Response(null, { status: 202, headers: cors });
-  if (body.method === "initialize") return rpc(body.id, {
-    protocolVersion: VERSION, capabilities: { tools: {} },
-    serverInfo: { name: "veyra-claude-bridge", version: "0.1.0" },
-    instructions: "Veyra is a private Spotify listening-history archive. Start with veyra_project_status. Confirmed stats.fm username: demavid. Use stats.fm tools read-only; do not claim private history access unless an endpoint demonstrably returns it. Never invent listening durations or completed plays. Preserve archive and security."
-  });
+  if (body.method === "initialize") {
+    return rpc(body.id, {
+      protocolVersion: VERSION,
+      capabilities: { tools: {} },
+      serverInfo: { name: "veyra-claude-bridge", version: "0.1.0" },
+      instructions: "Veyra is a private Spotify listening-history archive. Start with veyra_project_status. The confirmed stats.fm username is demavid. Use stats.fm tools read-only; do not claim private history access unless an endpoint demonstrably returns it. Never invent listening durations or completed plays. Preserve existing archive and security.",
+    });
+  }
   if (body.method === "ping") return rpc(body.id, {});
-  if (body.method === "tools/list") return rpc(body.id, { tools: [
-    { name: "veyra_project_status", description: "Read-only counts and newest event from allowlisted Veyra Supabase tables.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
-    { name: "statsfm_lookup_profile", description: "Probe the official stats.fm API for a username. Defaults to confirmed username demavid. Read-only.", inputSchema: { type: "object", properties: { username: { type: "string" } }, additionalProperties: false } },
-    { name: "statsfm_probe_user_id", description: "Probe documented stats.fm user/profile/recent-stream endpoints for a supplied user ID. Read-only.", inputSchema: { type: "object", properties: { user_id: { type: "string" } }, required: ["user_id"], additionalProperties: false } }
-  ] });
+  if (body.method === "tools/list") {
+    return rpc(body.id, { tools: [
+      { name: "veyra_project_status", description: "Read-only counts and newest event from the existing Veyra Supabase archive and playlist snapshot tables.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
+      { name: "statsfm_lookup_profile", description: "Probe the official stats.fm API using a username. Defaults to the confirmed username demavid. Read-only; does not bypass privacy or authentication.", inputSchema: { type: "object", properties: { username: { type: "string", description: "stats.fm username, e.g. demavid" } }, additionalProperties: false } },
+      { name: "statsfm_probe_user_id", description: "Probe documented stats.fm user/profile/recent-stream endpoints for a supplied user ID. Read-only and diagnostic only.", inputSchema: { type: "object", properties: { user_id: { type: "string" } }, required: ["user_id"], additionalProperties: false } },
+    ] });
+  }
   if (body.method === "tools/call") {
-    try { return rpc(body.id, textResult(await handleTool(String(body.params?.name || ""), body.params?.arguments || {}))); }
-    catch (e) { return rpc(body.id, { isError: true, content: [{ type: "text", text: String(e) }] }); }
+    const name = String(body.params?.name || "");
+    try {
+      const result = await handleTool(name, body.params?.arguments || {});
+      return rpc(body.id, textResult(result));
+    } catch (e) {
+      return rpc(body.id, { isError: true, content: [{ type: "text", text: String(e) }] });
+    }
   }
   return err(body.id ?? null, -32601, "Method not found");
 });
