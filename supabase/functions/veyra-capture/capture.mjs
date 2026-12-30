@@ -92,6 +92,8 @@ function store(ctx) {
     renewLease: lease => call("Renew capture lease", "rpc/veyra_renew_capture_lease", { method: "POST", headers: headers(), body: JSON.stringify({ p_lease_key: RUNNER, p_owner_id: lease.ownerId, p_fencing_token: lease.token, p_ttl_seconds: LEASE_TTL_S }) }),
     releaseLease: lease => call("Release capture lease", "rpc/veyra_release_capture_lease", { method: "POST", headers: headers(), body: JSON.stringify({ p_lease_key: RUNNER, p_owner_id: lease.ownerId, p_fencing_token: lease.token }) }, { attempts: 1 }),
     saveState: (value, lease) => call("Save fenced state", "rpc/veyra_commit_capture_state", { method: "POST", headers: headers(), body: JSON.stringify({ p_lease_key: RUNNER, p_owner_id: lease.ownerId, p_fencing_token: lease.token, p_state_key: STATE_KEY, p_state_value: value }) }),
+    getSpotifyCredential: () => call("Load Spotify credential", "veyra_spotify_credentials?select=encrypted_refresh_token,spotify_user_id,spotify_display_name,granted_scope,authorized_at&singleton=eq.true"),
+    saveSpotifyCredential: value => call("Save rotated Spotify credential", "veyra_spotify_credentials?on_conflict=singleton", { method: "POST", headers: headers("resolution=merge-duplicates,return=minimal"), body: JSON.stringify(value) }),
     insertEvents: rows => call("Insert", "listening_events?on_conflict=event_key", { method: "POST", headers: headers("resolution=ignore-duplicates,return=representation"), body: JSON.stringify(rows) }),
     // Not retried: a lost response would create a second run row.
     startRun: row => call("Start run", "flowforge_sync_runs", { method: "POST", headers: headers("return=representation"), body: JSON.stringify(row) }, { attempts: 1 }),
@@ -128,10 +130,13 @@ async function renewLease(db, lease) {
 async function accessToken(ctx, db, state, lease) {
   const { env } = ctx;
   await renewLease(db, lease);
-  const origin = await sha(env.SPOTIFY_REFRESH_TOKEN); // a new secret means the owner re-authorised
-  const rotated = state.token?.origin === origin;
-  const refresh = rotated ? await open(env.TOKEN_KEY, state.token) : env.SPOTIFY_REFRESH_TOKEN;
-  if (state.needs_reauth === origin) throw new CaptureError("invalid_grant", "Spotify re-authorisation required: set a new SPOTIFY_REFRESH_TOKEN");
+  if (!env.TOKEN_KEY || !env.SPOTIFY_CLIENT_ID || !env.SPOTIFY_CLIENT_SECRET)
+    throw new CaptureError("missing_configuration", "Spotify capture credentials are not configured");
+  const rows = await db.getSpotifyCredential();
+  const credential = rows?.[0];
+  if (!credential?.encrypted_refresh_token)
+    throw new CaptureError("reauthorization_required", "Connect Spotify through Veyra's OAuth page before capture");
+  const refresh = await open(env.TOKEN_KEY, credential.encrypted_refresh_token);
   try {
     const out = await request(ctx, "Spotify token", TOKEN_URL, {
       method: "POST",
@@ -139,15 +144,16 @@ async function accessToken(ctx, db, state, lease) {
       body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refresh }).toString(),
     }, { deadlineAt: ctx.spotifyDeadlineAt });
     if (!out?.access_token) throw new CaptureError("bad_response", "Spotify token: no access token");
-    delete state.needs_reauth;
     if (out.refresh_token && out.refresh_token !== refresh) {
-      // The old token may already be dead, so persist the new one before doing anything else.
-      state.token = { origin, ...(await seal(env.TOKEN_KEY, out.refresh_token)) };
-      if (await db.saveState(state, lease) !== true) throw new CaptureError("lease_lost", "Could not persist rotated Spotify token under the active lease");
+      credential.encrypted_refresh_token = await seal(env.TOKEN_KEY, out.refresh_token);
+      credential.updated_at = new Date(ctx.now()).toISOString();
+      await renewLease(db, lease);
+      await db.saveSpotifyCredential(credential);
     }
     return out.access_token;
   } catch (e) {
-    if (e.code === "invalid_grant") state.needs_reauth = origin;
+    if (e.code === "invalid_grant")
+      throw new CaptureError("reauthorization_required", "Spotify re-authorisation required: reconnect Spotify through Veyra");
     throw e;
   }
 }
@@ -335,7 +341,7 @@ export async function handle(req, env, deps = {}) {
   if (req.method !== "POST") return new Response("Use POST", { status: 405 });
   if (!env.POLL_SECRET || !(await sameSecret(req.headers.get("x-poll-secret") ?? "", env.POLL_SECRET)))
     return new Response("Unauthorized", { status: 401 });
-  const missing = ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", "SPOTIFY_REFRESH_TOKEN", "TOKEN_KEY"].filter(k => !env[k]);
+  const missing = ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", "TOKEN_KEY"].filter(k => !env[k]);
   if (missing.length) return Response.json({ error: "missing configuration", missing }, { status: 500 });
 
   const db = store(ctx);
