@@ -10,7 +10,7 @@ const request = (secret = env.POLL_SECRET) => new Request("https://f.test", { me
 
 // In-memory Spotify + PostgREST with the two unique keys the real table has.
 function world() {
-  const w = { events: [], runs: [], state: null, legacyState: null, plays: [], clock: T0 + 10 * 3600_000, sleeps: [], calls: [], faults: [], validRefresh: "refresh-1", rotate: false, pageSize: 50, paging: false, lease: null, fencingToken: 0, acquireGate: null, expireAfterRecent: false, expireAfterInsert: false, window: Infinity, recentLatencyMs: 0 };
+  const w = { events: [], runs: [], state: null, legacyState: null, credential: null, plays: [], clock: T0 + 10 * 3600_000, sleeps: [], calls: [], faults: [], validRefresh: "refresh-1", rotate: false, pageSize: 50, paging: false, lease: null, fencingToken: 0, acquireGate: null, expireAfterRecent: false, expireAfterInsert: false, window: Infinity, recentLatencyMs: 0 };
   const json = (body, status = 200, headers) => new Response(body === null ? "" : JSON.stringify(body), { status, headers });
   w.fetch = async (url, init = {}) => {
     const u = new URL(url), method = init.method ?? "GET", table = u.pathname.split("/").pop();
@@ -82,6 +82,14 @@ function world() {
       }
       if (q.get("order")?.startsWith("played_at.desc")) rows = [...rows].sort((a, b) => Date.parse(b.played_at) - Date.parse(a.played_at)).slice(0, 1);
       return json(rows);
+    }
+    if (name === "GET veyra_spotify_credentials") {
+      if (!w.credential) w.credential = { singleton: true, encrypted_refresh_token: await seal(env.TOKEN_KEY, w.validRefresh), spotify_user_id: "test-user", granted_scope: "user-read-recently-played" };
+      return json([structuredClone(w.credential)]);
+    }
+    if (name === "POST veyra_spotify_credentials") {
+      w.credential = structuredClone(body);
+      return json(null, 201);
     }
     if (name === "POST listening_events") {
       if (body.some(r => r.track_name === "poison")) return json({}, 400);
@@ -294,8 +302,8 @@ test("stores a rotated refresh token encrypted and uses it next time", async () 
   assert.equal((await w.run()).status, "completed");
   assert.equal((await w.run()).status, "completed");
   assert.equal((await w.run()).status, "completed");
-  assert.doesNotMatch(JSON.stringify(w.state), /refresh-/);
-  assert.equal(await open(env.TOKEN_KEY, w.state.token), "refresh-4");
+  assert.doesNotMatch(JSON.stringify(w.credential), /refresh-/);
+  assert.equal(await open(env.TOKEN_KEY, w.credential.encrypted_refresh_token), "refresh-4");
 });
 
 test("rotated token survives a failure later in the same run", async () => {
@@ -308,17 +316,18 @@ test("rotated token survives a failure later in the same run", async () => {
 
 test("invalid_grant stops retrying until the owner supplies a new token", async () => {
   const w = world();
-  w.validRefresh = "refresh-9"; w.plays = range(0, 2);
-  assert.equal((await w.run()).metadata.error_code, "invalid_grant");
+  w.validRefresh = "refresh-9"; w.credential = { singleton: true, encrypted_refresh_token: await seal(env.TOKEN_KEY, "refresh-1"), spotify_user_id: "test-user", granted_scope: "user-read-recently-played" }; w.plays = range(0, 2);
+  assert.equal((await w.run()).metadata.error_code, "reauthorization_required");
   w.calls.length = 0;
-  assert.equal((await w.run()).metadata.error_code, "invalid_grant");
+  assert.equal((await w.run()).metadata.error_code, "reauthorization_required");
   assert.ok(!w.calls.includes("token"));
-  assert.equal((await w.run({ SPOTIFY_REFRESH_TOKEN: "refresh-9" })).inserted_count, 2);
+  w.credential.encrypted_refresh_token = await seal(env.TOKEN_KEY, "refresh-9");
+  assert.equal((await w.run()).inserted_count, 2);
 });
 
-test("a new secret overrides a stored rotated token", async () => {
+test("the encrypted OAuth credential is the source of truth for Spotify refresh", async () => {
   const w = world();
-  w.state = { token: { origin: "old", ...(await seal(env.TOKEN_KEY, "refresh-0")) } };
+  w.credential = { singleton: true, encrypted_refresh_token: await seal(env.TOKEN_KEY, "refresh-1"), spotify_user_id: "test-user", granted_scope: "user-read-recently-played" };
   w.plays = range(0, 1);
   assert.equal((await w.run()).status, "completed");
 });
