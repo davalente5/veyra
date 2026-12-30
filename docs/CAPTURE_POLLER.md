@@ -8,8 +8,8 @@ No table changes: it uses `listening_events`, `flowforge_sync_runs` and one `flo
 | --- | --- |
 | Overlap | Reprocesses the checkpoint timestamp so a different track at the same instant is retained; matches stored plays on time + track and relies on unique keys to ignore the already-stored play |
 | Pagination | Follows `next` until the prior checkpoint is actually reached, at most 5 pages; a short page or missing `next` is not proof of completeness |
-| Prior checkpoint not reached | Fails closed with `metadata.error_code = history_gap`; inserts nothing and holds the cursor. Spotify's recent-played window cannot recover older missing plays |
-| Cursor | First run adopts the existing Make `last_played_at` checkpoint; advances only after the old boundary is reached and every newer row is stored |
+| Prior checkpoint not reached | Run is `failed` with `history_gap`, but every available play is stored, the cursor advances and the hole is appended to `state.gaps` for later reconciliation with a Spotify export. If storing fails, the cursor is held and no gap is recorded |
+| Cursor | First run seeds from the maximum `played_at` already stored in `listening_events` for `spotify_recently_played`; it does not trust the legacy trigger-maintained JSON pointer because late inserts can move that pointer backwards. Advances only after the old boundary is reached and every newer row is stored |
 | Killed run | Marked `failed / interrupted` after 5 minutes; the next run refetches |
 | Rotated refresh token | Encrypted with `TOKEN_KEY` (AES-GCM) and saved immediately |
 | `invalid_grant` | Stops calling Spotify until a new `SPOTIFY_REFRESH_TOKEN` is set |
@@ -19,7 +19,7 @@ No table changes: it uses `listening_events`, `flowforge_sync_runs` and one `flo
 | Rejected row | Inserted row by row; counted in `failed`, cursor held |
 
 Run columns: `fetched_count`, `inserted_count`, `duplicate_count`. In `metadata`: `failed`, `skipped`
-(`invalid`, `unsupported`, `before_cutoff`), `pages`, `error_code`, `possible_gap`.
+(`invalid`, `unsupported`, `before_cutoff`), `late` (new plays older than the prior cursor), `pages`, `error_code`, `possible_gap`.
 Skipped calls (run in progress, rate limited) are reported in the response and write no run row.
 `raw_event` holds catalogue track length and context only. `ms_played` stays null.
 

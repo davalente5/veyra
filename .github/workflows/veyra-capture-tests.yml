@@ -9,6 +9,7 @@ on:
   push:
     branches:
       - "fix/capture-gap-checkpoint"
+      - "fix/gap-recovery-late-plays"
     paths:
       - "supabase/functions/veyra-capture/**"
       - "docs/CAPTURE_POLLER.md"
