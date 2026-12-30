@@ -1,0 +1,30 @@
+name: Veyra capture tests
+
+on:
+  pull_request:
+    paths:
+      - "supabase/functions/veyra-capture/**"
+      - "docs/CAPTURE_POLLER.md"
+      - ".github/workflows/veyra-capture-tests.yml"
+  push:
+    branches:
+      - "fix/capture-gap-checkpoint"
+    paths:
+      - "supabase/functions/veyra-capture/**"
+      - "docs/CAPTURE_POLLER.md"
+      - ".github/workflows/veyra-capture-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  node-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run capture regression tests
+        run: node --test supabase/functions/veyra-capture/capture.test.mjs
