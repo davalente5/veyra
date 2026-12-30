@@ -167,6 +167,27 @@ test("plays covered by the imported history are skipped", async () => {
   assert.deepEqual([r.inserted_count, r.metadata.before_cutoff], [2, 3]);
 });
 
+test("second-precision archive cutoff does not duplicate a same-track millisecond play", async () => {
+  const w = world();
+  const p = item(5);
+  const archiveTime = p.played_at.replace(".801Z", ".000Z");
+  w.events.push({ event_key: "archive:cutoff", played_at: archiveTime, track_uri: p.track.uri, source: "spotify_extended_history" });
+  w.plays = [p];
+  const r = await w.run();
+  assert.deepEqual([r.inserted_count, r.metadata.before_cutoff, w.events.length], [0, 1, 1]);
+});
+
+test("a different track in the archive cutoff second is not discarded", async () => {
+  const w = world();
+  const archived = item(5);
+  const archiveTime = archived.played_at.replace(".801Z", ".000Z");
+  w.events.push({ event_key: "archive:cutoff", played_at: archiveTime, track_uri: archived.track.uri, source: "spotify_extended_history" });
+  const different = { ...item(5), track: { ...item(5).track, uri: "spotify:track:different", name: "Different Track" } };
+  w.plays = [different];
+  const r = await w.run();
+  assert.deepEqual([r.inserted_count, r.metadata.before_cutoff, w.events.length], [1, 0, 2]);
+});
+
 test("stores what is available and records the gap when the checkpoint is outside the window", async () => {
   const w = world();
   w.plays = range(0, 10); await w.run();
