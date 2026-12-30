@@ -5,20 +5,20 @@ This is the newest read-only verification snapshot. It supersedes older status s
 ## Database and archive
 
 - Supabase project `FlowForge` (`vtgulubfqowbbsafpigh`) is `ACTIVE_HEALTHY`, PostgreSQL 17.12.
-- Exact live `listening_events` count: **263,541** = 263,511 `spotify_extended_history` + 30 `spotify_recently_played`.
+- Exact live `listening_events` count: **263,551** = 263,511 `spotify_extended_history` + 40 `spotify_recently_played`.
 - Extended-history date range: 2022-04-25 17:51:30 UTC through 2026-12-27 23:13:14 UTC.
-- All 30 recent-played observations have `ms_played = NULL`. Their stored range is 2026-12-28 13:18:23.795 UTC through 2026-12-30 06:53:18.273 UTC. These are playback observations, not confirmed completed streams; durations remain unknown.
+- All 40 recent-played observations have `ms_played = NULL`. Their stored range is 2026-12-28 13:18:23.795 UTC through 2026-12-30 12:51:50.248 UTC (13:51:50 WAT). These are playback observations, not confirmed completed streams; durations remain unknown.
 - The canonical Dropbox archive `/Veyra/flowforge_historical_import.csv` is present (66,768,339 bytes). Its import batch is `completed`: 263,511 expected/imported, zero duplicates.
 - Playlist registry: 1,527. Completed snapshots: 53, containing 5,325 items. Snapshot chunk records: 58.
 - `flowforge_sync_runs` has **0 rows**. Successful Make runs therefore are not represented in the database's run log.
-- `flowforge_sync_state` currently stores a checkpoint equal to the maximum `played_at` among the 30 recently-played rows. This is a point-in-time match, not proof of monotonicity: the deployed trigger still assigns `NEW.played_at` on every insert and can move the checkpoint backwards when an older event arrives late. Draft PR #12 addresses this; its migration is not applied.
+- `flowforge_sync_state` currently stores a checkpoint equal to the maximum `played_at` among the 40 recently-played rows. This is a point-in-time match, not proof of monotonicity: the deployed trigger still assigns `NEW.played_at` on every insert and can move the checkpoint backwards when an older event arrives late. Draft PR #12 addresses this; its migration is not applied.
 
 ## Make capture and MCP toolbox
 
 - Team: `My Team` (3735073).
 - Live scenario `FlowForge | Live Spotify Capture` (7632594) is active, configured for hourly polling, trigger limit 50, and healthy Spotify/Supabase connections. It has zero incomplete executions.
 - The trigger is `spotify:watchRecentlyPlayedTracks`; its returned configuration contains no explicit saved cursor. Make's internal polling cursor and overflow handling remain unverified.
-- The second module sends a separate Supabase POST for each play, upserting on `event_key`. The latest four successful scheduled executions consumed 9, 6, 3, and 11 credits respectively (at 04:57, 05:57, 06:57, and 12:57 UTC on 30 Dec). The latest recorded run is 12:57 UTC (13:57 WAT), after a six-hour gap from the previous 06:57 UTC (07:57 WAT) run. Earlier history also shows a seven-hour gap between the 21:57 UTC run on 29 Dec and the 04:57 UTC run on 30 Dec. The available run history therefore does not prove uninterrupted hourly capture.
+- The second module sends a separate Supabase POST for each play, upserting on `event_key`. The latest four successful scheduled executions consumed 9, 6, 3, and 11 credits respectively (at 04:57, 05:57, 06:57, and 12:57 UTC on 30 Dec). The latest 12:57 UTC run (13:57 WAT) added 10 new database observations and advanced the checkpoint to 12:51:50 UTC, verified by a before/after database count and checkpoint query. It followed a six-hour gap from the previous 06:57 UTC (07:57 WAT) run. Earlier history also shows a seven-hour gap between the 21:57 UTC run on 29 Dec and the 04:57 UTC run on 30 Dec. This confirms the latest interval was recovered, but the available history still does not prove uninterrupted hourly capture.
 - Spotify's official Recently Played endpoint allows at most 50 items per response, uses exclusive `after`/`before` cursors, and does not support podcast episodes: https://developer.spotify.com/personal/documentation/web-api/reference/get-recently-played
 - The proposed bulk-capture PR #11 is **not safe to import** as written: it hard-codes a fixed `after` timestamp and relies on sorting to work around the non-monotonic trigger. The fixed cursor can strand older plays after the 50-item window is exceeded; sorting cannot protect against a late older insert. Keep it draft.
 - The existing on-demand gap-backfill scenario (7635142) is production-write-capable. Do not expose it to agent toolboxes or run it without a separately approved backfill plan.
