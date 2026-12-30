@@ -427,6 +427,21 @@ test("the page overlap never turns an unreachable checkpoint into success", asyn
   assert.deepEqual([r.metadata.error_code, r.inserted_count, w.state.cursor], ["history_gap", 0, previous]);
 });
 
+test("captures a late event from the cursor boundary page", async () => {
+  const w = world();
+  w.plays = range(0, 5);
+  await w.run();
+  const cursor = w.state.cursor;
+  const late = item(3);
+  late.track = { ...late.track, uri: "spotify:track:late-unique" };
+  w.plays = [...range(0, 5), late];
+  const result = await w.run();
+  assert.equal(result.status, "completed");
+  assert.equal(result.inserted_count, 1);
+  assert.ok(stored(w).includes("spotify:track:late-unique"));
+  assert.equal(w.state.cursor, cursor);
+});
+
 test("lease lost after insert: cursor held, next run deduplicates and advances", async () => {
   const w = world();
   w.plays = range(0, 3); await w.run();
