@@ -23,10 +23,14 @@ Run columns: `fetched_count`, `inserted_count`, `duplicate_count`. In `metadata`
 Skipped calls (run in progress, rate limited) are reported in the response and write no run row.
 `raw_event` holds catalogue track length and context only. `ms_played` stays null.
 
+## Execution budget
+
+Each invocation starts its deadlines at worker entry, gives Spotify polling a 90-second budget, and applies a separate 140-second deadline to all network work, reserving the final 10 seconds of Supabase Edge Functions' 150-second wall-clock allowance for runtime/response cleanup. Requests and retry backoff are bounded by the relevant deadline. If the Spotify budget expires before the previous cursor is reached, already-fetched plays are stored, the unprocessed interval is recorded in `state.gaps`, and the cursor advances so later runs can continue. If the checkpoint was reached but tie pagination remains incomplete, the cursor is held for an idempotent retry. The wider deadline still bounds event writes, state/run commits, and lease release. The regression suite simulates slow Spotify pages and verifies the partial-progress path.
+
 ## Limits
 - Spotify's reference says recently played does not support podcast episodes. Get episodes from the Extended
   Streaming History export. Currently-playing observations would not be completed streams, so none are collected.
-- Spotify's API maintainer has stated that the endpoint exposes only the latest 50 plays total; a cursor older than that window cannot recover missing plays. Treat this as a hard source limitation, not a pagination bug.
+- The official API reference caps each response at 50 and documents `before`/`after` cursors. In a read-only check against this project, following the returned `before` cursor produced an empty second page. Treat older-page recovery as unverified for this account; do not assume that every historical gap can be paged back into view.
 - Spotify documentation or community pages mention a 30-second minimum, but stats.fm's synced data suggests
   skips can appear. Unverified, so the schedule assumes every play counts.
 
@@ -54,18 +58,26 @@ select cron.schedule('veyra-capture', '*/10 * * * *', $$
     url := 'https://vtgulubfqowbbsafpigh.supabase.co/functions/v1/veyra-capture',
     headers := jsonb_build_object('x-poll-secret',
       (select decrypted_secret from vault.decrypted_secrets where name = 'veyra_poll_secret')),
-    timeout_milliseconds := 60000);
+    timeout_milliseconds := 145000);
 $$);
 ```
 
 Supabase notes that database login roles can read `pg_net` request headers while a request is queued.
+
+## Scheduler and caller timeout
+
+The live FlowForge project currently has `supabase_vault`, but neither `pg_cron` nor `pg_net` is installed. The SQL scheduling example below is therefore a proposal, not something that can run yet; enabling those extensions is a production change.
+
+If using `pg_cron` + `pg_net`, the request timeout must exceed the worker's 140-second overall deadline. The example uses 145 seconds. Current pg_net documentation describes a configurable `pg_net.max_timeout_ms` (600,000 ms by default in current versions); confirm the installed version and effective setting before enabling it. The connected project session reports `statement_timeout=120000ms`, so verify the background worker's effective timeout before relying on a 145-second request.
+
+A Make alternative is viable only if the caller's runtime can wait at least 145 seconds. Make custom apps default to 40 seconds but can be configured up to 300 seconds; most standard modules have 40- or 60-second runtime limits. The existing Veyra Read-Only MCP toolbox is 40 seconds and is not suitable for this worker. The legacy importer HTTP module's 300-second timeout field is not proof that its platform runtime will wait 145 seconds. A dedicated long-timeout custom app or a tested pg_cron/pg_net caller is required; neither has been configured.
 
 ## Rollout and rollback
 Run beside Make for 48 hours and compare runs, then switch off Make live capture.
 Rollback: `select cron.unschedule('veyra-capture');` and re-enable Make.
 
 ## Before relying on it
-Run against local PostgREST 12.2.8 and Postgres 16, but never against real Spotify or FlowForge.
+Run against local PostgREST 12.2.8 and PostgreSQL 17, matching the production major version, but never against real Spotify or FlowForge.
 Rows it writes carry `raw_event->>'captured_by' = 'veyra-capture'`, so they can be audited. Check the first runs by hand.
 
 ## Local rehearsal (no cloud access)
