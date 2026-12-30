@@ -25,7 +25,7 @@ Skipped calls (run in progress, rate limited) are reported in the response and w
 
 ## Execution budget
 
-Each invocation reserves a 90-second capture budget inside Supabase Edge Functions' 150-second wall-clock allowance. Network requests and retry backoff during capture are bounded by that deadline. If the budget expires before the previous cursor is reached, already-fetched plays are stored, the unprocessed interval is recorded in `state.gaps`, and the cursor advances so later runs can continue. If the checkpoint was reached but tie pagination remains incomplete, the cursor is held for an idempotent retry. Final state/run commits and lease release occur after the capture budget is cleared. The regression suite simulates slow Spotify pages and verifies the partial-progress path.
+Each invocation gives Spotify polling a 90-second budget and applies a separate 140-second deadline to all network work, reserving the final 10 seconds of Supabase Edge Functions' 150-second wall-clock allowance for runtime/response cleanup. Requests and retry backoff are bounded by the relevant deadline. If the Spotify budget expires before the previous cursor is reached, already-fetched plays are stored, the unprocessed interval is recorded in `state.gaps`, and the cursor advances so later runs can continue. If the checkpoint was reached but tie pagination remains incomplete, the cursor is held for an idempotent retry. The wider deadline still bounds event writes, state/run commits, and lease release. The regression suite simulates slow Spotify pages and verifies the partial-progress path.
 
 ## Limits
 - Spotify's reference says recently played does not support podcast episodes. Get episodes from the Extended
