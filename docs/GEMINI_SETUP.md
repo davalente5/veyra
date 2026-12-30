@@ -130,6 +130,21 @@ After connecting Veyra, paste this into Antigravity:
 
 > You are continuing the existing Veyra project, not starting a new one. Read GEMINI.md and docs/GEMINI_SETUP.md. Connect to the configured Veyra MCP server, call its health and project-map tools, list the durable task queue, and inspect the current GitHub pull requests. Do not deploy, publish, change production Make schedules, change credentials, delete data, spend money, merge PRs, or alter security settings. Report verified facts, identify the next highest-value reversible task, and save a durable checkpoint before any long operation. Preserve unknown listening durations as null and distinguish playback observations from confirmed completed streams.
 
+## Antigravity Web credential-card workaround
+
+Some Antigravity Web / Remote Agents environments may not expose the native **Add MCP Server** flow or allow custom HTTP headers in a native MCP registration. If your Web interface instead offers a secure credential card that injects a saved secret into outbound HTTPS requests, you can use it as a limited workaround:
+
+1. In the secure credential card, set the environment-variable name to `VEYRA_MCP_API_KEY`.
+2. Paste the existing active Veyra MCP key into the secret-value field. Do this only inside the secure credential UI, never in a chat prompt.
+3. Restrict the credential to the Veyra Supabase hostname `vtgulubfqowbbsafpigh.supabase.co` if the card offers destination restrictions.
+4. Ensure the actual MCP HTTP request sends the secret as the `x-api-key` header. The environment-variable name by itself does not authenticate a request; the header must be present on the request to:
+   `https://vtgulubfqowbbsafpigh.supabase.co/functions/v1/veyra-mcp`
+5. Ask the Web agent to make a minimal health/tool-list request and report the HTTP status and available MCP tools. Do not ask it to print, echo, log, or reveal the credential.
+
+**Important:** Saving a credential card is not proof that an MCP server has been registered or connected. A successful authenticated MCP handshake and tool listing are the verification. If the Web environment cannot attach the `x-api-key` header to MCP requests, stop there and use the native Antigravity App or CLI configuration above instead. Do not send the key in a normal prompt, URL, query string, or request body.
+
+The existing key labelled `Claude Web MCP v5` can technically authenticate another client while it remains active. Reusing it means Claude and Antigravity share one key record, so their use cannot be distinguished in Veyra's key audit metadata. A separately labelled Antigravity key is preferable for long-term separation, but is not required for this initial connection.
+
 ## Troubleshooting
 
 - `401 Unauthorized`: the API key is missing, incorrect, revoked, or sent under the wrong header. Use `x-api-key`, not `Authorization`, for this Veyra server.
