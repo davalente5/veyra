@@ -6,7 +6,7 @@ This directory tracks the source currently returned by Supabase for deployed fun
 
 ## Verified risks
 
-- Supabase's platform-level JWT verification is enabled, but the function does not authenticate the bearer token to a user identity or enforce an owner-only allowlist before constructing a service-role client.
+- Supabase's platform-level JWT verification is enabled, but the function does not authenticate the bearer token to a user identity or enforce an owner-only allowlist before constructing a service-role client. A valid gateway token is not proof that the caller is the owner; the handler must verify the user identity and apply an explicit server-side allowlist before using service-role privileges.
 - The function writes to `listening_events` in batches of 500 while parsing. A later parse, row-count, or reconciliation failure does not roll back earlier batches.
 - `EXPECTED_SHA256` is a hard-coded constant. The source does not calculate a SHA-256 digest from the received bytes or compare the received file against that digest.
 - The hard-coded checksum differs from the checksum recorded for the completed canonical import batch. The function would write its constant to `flowforge_import_batches.file_checksum` as if it had verified the file.
@@ -18,7 +18,7 @@ This directory tracks the source currently returned by Supabase for deployed fun
 Two inactive Make scenarios were found. Both have zero incomplete executions; neither is currently active.
 
 - Scenario `7637737`, **Veyra | Historical Spotify Archive Import**, had one failed run on 2026-12-29 at 15:28:46 UTC. Its HTTP module returned 500; the recorded response detail was `Dropbox download failed: HTTP 403`. The run's stored module input included a private importer-token input. Do not copy that value into source control or chat. Treat it as exposed in retained execution data and rotate it if it remains valid, with owner approval.
-- Scenario `7638062`, **Veyra | Import Historical Spotify Archive**, had one failed run on 2026-12-29 at 15:49:43 UTC. The Dropbox module successfully retrieved the 66,768,339-byte canonical CSV, but the following HTTP module failed with `Service Unavailable`. Supabase runtime logs around that attempt include a `ReadableStream.pipeTo` type error.
+- Scenario `7638062`, **Veyra | Import Historical Spotify Archive**, had one failed run on 2026-12-29 at 15:49:43 UTC. The Dropbox module successfully retrieved the 66,768,339-byte canonical CSV, but the following HTTP module failed with `Service Unavailable`. Its stored HTTP module configuration sent the project's public anon JWT in the `Authorization` and `apikey` headers. Supabase runtime logs for deployed function version 4 around the same attempt include three `ReadableStream.pipeTo` type errors. This is strong evidence that the request reached the v4 runtime while carrying only the public project key, so do not treat `verify_jwt` as owner authorization.
 - The newer scenario's failure occurred after the file was fetched but before a successful importer response. Neither scenario's recorded run is a successful import confirmation. The canonical archive is nevertheless already imported and reconciled through the separate completed import workflow.
 
 A read-only search of the Supabase invocation logs and Make run history for this 24-hour window found no successful execution of these two scenarios. This is not proof that no other caller or older workflow exists. Keep both scenarios inactive while reviewing dependencies; do not delete them or replay their runs.
