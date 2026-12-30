@@ -11,8 +11,8 @@ No table changes: it uses `listening_events`, `flowforge_sync_runs` and one `flo
 | Prior checkpoint not reached | Run is `failed` with `history_gap`, but every available play is stored, the cursor advances and the hole is appended to `state.gaps` for later reconciliation with a Spotify export. If storing fails, the cursor is held and no gap is recorded |
 | Cursor | First run seeds from the maximum `played_at` already stored in `listening_events` for `spotify_recently_played`; it does not trust the legacy trigger-maintained JSON pointer because late inserts can move that pointer backwards. Advances only after the old boundary is reached and every newer row is stored |
 | Killed run | Marked `failed / interrupted` after 5 minutes; the next run refetches |
-| Rotated refresh token | Encrypted with `TOKEN_KEY` (AES-GCM) and saved immediately |
-| `invalid_grant` | Stops calling Spotify until a new `SPOTIFY_REFRESH_TOKEN` is set |
+| Rotated refresh token | Encrypted with `TOKEN_KEY` (AES-GCM) and saved immediately in the restricted credential table |
+| `invalid_grant` | Stops calling Spotify until the owner reconnects through Veyra OAuth |
 | 401 | Refresh once |
 | 429 | Waits up to 10 s; otherwise, or on quota errors, skips runs until `Retry-After` |
 | 5xx, network, timeout | Three attempts with backoff |
@@ -41,13 +41,17 @@ The 10-minute figures: at most 12 plays over 30 s, at most 324 counting all play
 timestamps with a trailing SQL window; it lowers the risk of loss but does not prevent it.
 
 ## Owner setup (each needs approval)
-1. Spotify developer app, authorised with `user-read-recently-played`. Refresh tokens last 6 months from
-   authorisation and refreshing does not extend this
-   ([Spotify, 2026-06-18](https://developer.spotify.com/blog/2026-06-18-refresh-token-expiration)).
-   This patch has no helper for the one-time authorisation; the owner obtains the refresh token separately.
-2. Function secrets: `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_REFRESH_TOKEN`, `POLL_SECRET`,
-   `TOKEN_KEY` (two long random strings). Never put values in chat or git.
-3. `supabase functions deploy veyra-capture --no-verify-jwt`
+1. Create the Spotify Developer app and register exactly:
+   `https://vtgulubfqowbbsafpigh.supabase.co/functions/v1/veyra-spotify-oauth/callback`.
+   The website field is optional. Authorise the app with `user-read-recently-played`.
+2. Set Edge Function secrets `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `TOKEN_KEY`, and `POLL_SECRET`.
+   `TOKEN_KEY` and `POLL_SECRET` should be independently generated random values of at least 32 characters.
+   Never put values in chat or git.
+3. Deploy `veyra-spotify-oauth` and `veyra-capture`. OAuth uses a one-time, browser-cookie-bound state, exchanges the code server-side, verifies the granted scope and Spotify account, and stores the refresh token encrypted with AES-GCM in the restricted credential table. The capture worker reads and rotates that encrypted credential. No refresh token is displayed to the browser or stored in Git.
+4. Start authorisation by opening:
+   `https://vtgulubfqowbbsafpigh.supabase.co/functions/v1/veyra-spotify-oauth/start`.
+   Complete Spotify consent. The callback confirms success without displaying tokens.
+5. Verify the credential row exists and the Spotify account/scope are correct before enabling scheduled capture.
 4. Enable the `pg_cron` and `pg_net` extensions (not installed as of 2026-12-30, despite older project notes),
    then store the poll secret in Vault and schedule:
 
