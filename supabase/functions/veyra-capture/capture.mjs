@@ -207,7 +207,7 @@ async function capture(ctx, db, state, m, lease) {
   }
   // Reprocess the boundary timestamp: another track can share that exact instant.
   // Existing-event checks and database unique keys discard the already-stored boundary play.
-  const candidates = state.cursor ? items.filter(i => Date.parse(i.played_at) >= Date.parse(state.cursor)) : items;
+  const candidates = items; // Reconcile every fetched boundary-page item, including late-arriving plays older than the cursor.
   const { rows, invalid, unsupported } = normalise(candidates);
   m.invalid = invalid;
   m.unsupported = unsupported;
