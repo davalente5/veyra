@@ -1,24 +1,25 @@
-# Veyra Claude Bridge
+# Deployed Veyra Claude Bridge snapshot
 
-**Status: deployed Supabase Edge Function v1 source snapshot, synced byte-for-byte.** This directory tracks the code returned by the connected Supabase project. Source tracking does not deploy or change the live function.
+**Status: source-control snapshot of the currently deployed Edge Function v1. Not a deployment proposal.**
 
-## Runtime and access
+This directory tracks the exact source returned by Supabase for `veyra-claude-bridge` so the deployed runtime is reviewable and version-controlled.
 
-- Deployed function version: 1.
-- Platform `verify_jwt`: disabled.
-- `GET` returns a minimal health/status response and states that MCP requests require a Bearer token.
-- `POST` checks the supplied Bearer token against the server-side `VEYRA_MCP_TOKEN` environment secret before parsing or handling MCP methods.
-- The token value is not present in this repository. Never commit it or place it in logs.
-- The `veyra_project_status` tool uses the server-side Supabase service-role key for a fixed allowlisted set of read-only counts and the newest stored event. It does not expose arbitrary SQL or write tools.
-- The two stats.fm tools make read-only API probes.
+## Verified runtime configuration
+
+- Function: `veyra-claude-bridge`, version 1, ACTIVE.
+- Supabase gateway JWT verification is disabled. The handler independently requires an exact `Authorization: Bearer <token>` value from the `VEYRA_MCP_TOKEN` Edge Function secret before processing MCP POST requests.
+- The source contains no literal API key, service-role key, refresh token, or bearer-token value. The actual `VEYRA_MCP_TOKEN`, `SUPABASE_SERVICE_ROLE_KEY`, and `SUPABASE_URL` are read from Edge Function environment secrets.
+- GET returns a public status response; OPTIONS handles CORS. MCP POST calls require the custom bearer token.
+- Exposed tools are limited to a read-only Veyra overview, stats.fm username lookup, and read-only stats.fm endpoint probes. There is no arbitrary SQL or database-write tool.
+- The Veyra overview reads counts from four fixed table names and one latest-event record using the service-role key. Keep the service-role key server-side; never put it in browser code or client-visible configuration.
+- The stats.fm probe accepts a validated user ID and calls three fixed read-only endpoints. It does not bypass stats.fm authentication or privacy restrictions and must not be represented as proof of private-history access.
 
 ## Review notes
 
-- The CORS policy currently allows all origins. The POST route still requires the Bearer token, but browser exposure should be reviewed against the intended client set.
-- The token comparison checks length and then uses ordinary string equality. Consider a constant-time comparison in a future reviewed implementation.
-- Keep `VEYRA_MCP_TOKEN`, `SUPABASE_SERVICE_ROLE_KEY`, and all other environment values out of GitHub.
-- Verify the intended GET health response is acceptable to expose publicly; do not assume the function's POST authentication protects GET metadata.
+- CORS allows all origins. This does not remove the bearer-token requirement, but clients must keep the token in a trusted server-side secret store and must never embed it in a public browser bundle.
+- Token comparison is a direct string comparison after a length check. If this bridge becomes a higher-risk public service, consider a constant-time comparison, rate limiting, and request-size limits in a separately tested revision.
+- Do not add write tools or arbitrary query capabilities to this bridge without a separate authorization and threat-model review.
 
-## Safety
+## Safety boundary
 
-This documentation and source sync do not change Supabase, rotate credentials, change CORS, modify database data/schema, or deploy anything.
+This is a source snapshot and documentation only. No Supabase function, secret, database, Make scenario, Spotify account, or deployment was changed.
