@@ -1,4 +1,4 @@
-# Live verification update (2026-12-30, 13:53 WAT)
+# Live verification update (2026-12-30, 14:02 WAT)
 
 This is the newest read-only verification snapshot. It supersedes older status statements below where they conflict. No production schema, data, Make scenario, credentials, or deployment was changed during this audit.
 
@@ -18,7 +18,7 @@ This is the newest read-only verification snapshot. It supersedes older status s
 - Team: `My Team` (3735073).
 - Live scenario `FlowForge | Live Spotify Capture` (7632594) is active, configured for hourly polling, trigger limit 50, and healthy Spotify/Supabase connections. It has zero incomplete executions.
 - The trigger is `spotify:watchRecentlyPlayedTracks`; its returned configuration contains no explicit saved cursor. Make's internal polling cursor and overflow handling remain unverified.
-- The second module sends a separate Supabase POST for each play, upserting on `event_key`. The latest three successful scheduled executions consumed 9, 6, and 3 credits respectively (at 04:57, 05:57, and 06:57 UTC on 30 Dec). The latest recorded run is 06:57 UTC (07:57 WAT); the next scheduled execution is 12:57 UTC (13:57 WAT). The available run history does not prove uninterrupted hourly capture.
+- The second module sends a separate Supabase POST for each play, upserting on `event_key`. The latest four successful scheduled executions consumed 9, 6, 3, and 11 credits respectively (at 04:57, 05:57, 06:57, and 12:57 UTC on 30 Dec). The latest recorded run is 12:57 UTC (13:57 WAT), after a six-hour gap from the previous 06:57 UTC (07:57 WAT) run. Earlier history also shows a seven-hour gap between the 21:57 UTC run on 29 Dec and the 04:57 UTC run on 30 Dec. The available run history therefore does not prove uninterrupted hourly capture.
 - Spotify's official Recently Played endpoint allows at most 50 items per response, uses exclusive `after`/`before` cursors, and does not support podcast episodes: https://developer.spotify.com/personal/documentation/web-api/reference/get-recently-played
 - The proposed bulk-capture PR #11 is **not safe to import** as written: it hard-codes a fixed `after` timestamp and relies on sorting to work around the non-monotonic trigger. The fixed cursor can strand older plays after the 50-item window is exceeded; sorting cannot protect against a late older insert. Keep it draft.
 - The existing on-demand gap-backfill scenario (7635142) is production-write-capable. Do not expose it to agent toolboxes or run it without a separately approved backfill plan.
