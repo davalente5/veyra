@@ -49,7 +49,10 @@ begin
      clock_timestamp())
   on conflict (lease_key) do update
     set owner_id = excluded.owner_id,
-        fencing_token = current_lease.fencing_token + 1,
+        fencing_token = case
+          when current_lease.owner_id = excluded.owner_id then current_lease.fencing_token
+          else current_lease.fencing_token + 1
+        end,
         expires_at = excluded.expires_at,
         updated_at = clock_timestamp()
     where current_lease.expires_at <= clock_timestamp()
