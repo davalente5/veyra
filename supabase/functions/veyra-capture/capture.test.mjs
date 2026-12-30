@@ -172,6 +172,22 @@ test("first Veyra run migrates the existing Make last_played_at checkpoint", asy
   assert.ok(w.events.every(e => Date.parse(e.played_at) > Date.parse(item(2).played_at)));
 });
 
+test("keeps a different track at the exact checkpoint timestamp", async () => {
+  const w = world();
+  w.plays = range(0, 5);
+  await w.run();
+  const boundary = item(4);
+  const sameTimeOtherTrack = {
+    ...boundary,
+    track: { ...boundary.track, uri: "spotify:track:same-time-other", name: "same-time-other" },
+  };
+  w.plays = [...range(0, 5), sameTimeOtherTrack, item(5)];
+  const r = await w.run();
+  assert.equal(r.status, "completed");
+  assert.equal(r.inserted_count, 2);
+  assert.equal(w.events.filter(e => Date.parse(e.played_at) === Date.parse(boundary.played_at)).length, 2);
+});
+
 test("a run killed after inserting is marked interrupted and recovered without duplicates", async () => {
   const w = world();
   w.plays = range(0, 5); await w.run();
