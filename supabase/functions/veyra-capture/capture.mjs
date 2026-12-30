@@ -172,7 +172,7 @@ async function capture(ctx, db, state, m) {
   const { rows, invalid, unsupported } = normalise(candidates);
   m.invalid = invalid;
   m.unsupported = unsupported;
-  m.duplicate = items.length - invalid - unsupported - rows.length;
+  m.duplicate = candidates.length - invalid - unsupported - rows.length;
   const times = items.map(i => Date.parse(i.played_at)).filter(n => !Number.isNaN(n));
   if (times.length) {
     m.oldest = new Date(Math.min(...times)).toISOString();
