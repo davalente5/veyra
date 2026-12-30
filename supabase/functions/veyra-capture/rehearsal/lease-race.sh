@@ -10,9 +10,9 @@ fi
 psql_query() {
   local query="$1"
   if [[ "${PSQL_ROLE:-}" == "service_role" ]]; then
-    psql_query "SET ROLE service_role; $query"
+    psql "$DATABASE_URL" -XAtqc "SET ROLE service_role; $query"
   else
-    psql_query "$query"
+    psql "$DATABASE_URL" -XAtqc "$query"
   fi
 }
 
