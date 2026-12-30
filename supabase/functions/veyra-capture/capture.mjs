@@ -205,7 +205,7 @@ async function capture(ctx, db, state, m, lease) {
     const oldest = items.map(i => Date.parse(i.played_at)).filter(n => !Number.isNaN(n));
     m.gap = { after: previous, before: oldest.length ? new Date(Math.min(...oldest)).toISOString() : null };
   }
-  await storePlays(db, items, m, lease);
+  await storePlays(db, items, m, lease, previous);
   if (tieOverflow) throw new CaptureError("timestamp_tie_overflow", "A full Spotify page contains only one timestamp; known plays were processed but completeness cannot be established, so the cursor is held");
   // Only reached once everything fetched is stored.
   if (m.newest && (!state.cursor || Date.parse(m.newest) > Date.parse(state.cursor))) state.cursor = m.newest;
@@ -217,7 +217,7 @@ async function capture(ctx, db, state, m, lease) {
   }
 }
 
-async function storePlays(db, items, m, lease) {
+async function storePlays(db, items, m, lease, previousCursor) {
   // Reprocess the boundary timestamp: another track can share that exact instant.
   // Existing-event checks and database unique keys discard the already-stored boundary play.
   const candidates = items; // Reconcile all fetched pages, including late-arriving plays older than the cursor.
@@ -246,6 +246,8 @@ async function storePlays(db, items, m, lease) {
   const stored = await db.get("Existing plays", `listening_events?select=played_at,track_uri&source=eq.${SOURCE}&${range}&limit=1000`);
   const seen = new Set((stored ?? []).map(r => `${Date.parse(r.played_at)}|${r.track_uri}`));
   const fresh = recent.filter(r => !seen.has(`${Date.parse(r.played_at)}|${r.track_uri}`));
+  // Count newly observed plays older than the cursor, excluding already-stored duplicates.
+  m.late = previousCursor ? fresh.filter(r => Date.parse(r.played_at) < Date.parse(previousCursor)).length : 0;
   m.duplicate += recent.length - fresh.length;
 
   if (fresh.length) {
