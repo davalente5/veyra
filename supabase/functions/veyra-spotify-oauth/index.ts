@@ -47,7 +47,6 @@ function config() {
 }
 Deno.serve(async (req: Request) => {
   const url = new URL(req.url);
-  if (req.method !== "GET") return new Response("Method not allowed", { status: 405 });
   if (url.pathname.endsWith("/start")) {
     const cfg = config();
     if (!cfg) return json({ error: "oauth_not_configured", required: ["SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", "TOKEN_KEY"] }, 503);
@@ -98,6 +97,7 @@ Deno.serve(async (req: Request) => {
     });
   }
   if (url.pathname.endsWith("/callback")) {
+    if (req.method !== "GET") return new Response("Method not allowed", { status: 405 });
     const cfg = config();
     if (!cfg) return html("Veyra is not configured", "The OAuth service is not ready yet. No Spotify credentials were changed.", 503);
     const error = url.searchParams.get("error");
@@ -154,6 +154,6 @@ Deno.serve(async (req: Request) => {
     response.headers.append("set-cookie", "veyra_oauth_state=; HttpOnly; Secure; SameSite=Lax; Path=/functions/v1/veyra-spotify-oauth; Max-Age=0");
     return response;
   }
-  if (url.pathname.endsWith("/health")) return json({ ok: true, configured: Boolean(config()) });
+  if (url.pathname.endsWith("/health") && req.method === "GET") return json({ ok: true, configured: Boolean(config()) });
   return new Response("Not found", { status: 404 });
 });
