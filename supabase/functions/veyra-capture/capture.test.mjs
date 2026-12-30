@@ -554,7 +554,7 @@ test("a play that appears late, older than the cursor, is captured exactly once"
   w.plays = [item(0), item(1), item(3), item(4)]; await w.run();
   w.plays = range(0, 5); // item 2 shows up after the cursor has passed it
   const r = await w.run();
-  assert.deepEqual([r.status, r.inserted_count, r.duplicate_count, w.state.cursor], ["completed", 1, 4, item(4).played_at]);
+  assert.deepEqual([r.status, r.inserted_count, r.duplicate_count, r.metadata.late, w.state.cursor], ["completed", 1, 4, 1, item(4).played_at]);
   const again = await w.run();
   assert.deepEqual([again.inserted_count, w.events.length], [0, 5]);
 });
