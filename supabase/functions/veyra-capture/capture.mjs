@@ -157,12 +157,20 @@ async function fetchRecent(ctx, db, state, lease) {
     pages++;
     const page = data?.items ?? [];
     const added = page.filter(i => !fetched.has(playKey(i)));
-    if (fallback && !added.length) { url = fallback; fallback = null; continue; }
+    const validTimes = page.map(i => Date.parse(i.played_at)).filter(n => !Number.isNaN(n));
+    const oldest = validTimes.length ? Math.min(...validTimes) : null;
+    if (fallback && !added.length) {
+      // A full page containing only one timestamp cannot prove that all plays at
+      // that instant were returned: the exclusive timestamp cursor has no offset.
+      if (page.length === PAGE && validTimes.length === PAGE && validTimes.every(t => t === oldest))
+        throw new CaptureError("timestamp_tie_overflow", "A full Spotify page contains only one timestamp; completeness of tied plays cannot be established, so the cursor is held");
+      url = fallback;
+      fallback = null;
+      continue;
+    }
     fallback = null;
     for (const i of added) fetched.add(playKey(i));
     items.push(...added);
-    const validTimes = page.map(i => Date.parse(i.played_at)).filter(n => !Number.isNaN(n));
-    const oldest = validTimes.length ? Math.min(...validTimes) : null;
     if (since !== null && oldest !== null && oldest <= since) {
       reachedCursor = true;
       // Equal is not enough to stop: more plays with that timestamp may be on the next page.
