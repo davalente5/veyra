@@ -482,3 +482,20 @@ for (const rpc of ["renew", "commit"]) for (const body of [false, null, "true", 
     assert.deepEqual([r.status, r.metadata.error_code, w.state?.cursor, w.events.length], ["failed", "lease_lost", undefined, rpc === "renew" ? 0 : 2]);
   });
 }
+
+test("a full page of one-millisecond ties fails closed instead of silently losing overflow", async () => {
+  const w = world();
+  w.plays = range(0, 2); await w.run();
+  const previous = w.state.cursor;
+  const tied = Array.from({ length: 51 }, (_, n) => ({
+    ...item(1),
+    track: { ...item(1).track, uri: `spotify:track:overflow-${n}`, name: `overflow${n}` },
+  }));
+  w.paging = true;
+  w.pageSize = 50;
+  w.plays = tied;
+  const r = await w.run();
+  assert.deepEqual([r.status, r.metadata.error_code, r.inserted_count, w.state.cursor], [
+    "failed", "timestamp_tie_overflow", 0, previous,
+  ]);
+});
