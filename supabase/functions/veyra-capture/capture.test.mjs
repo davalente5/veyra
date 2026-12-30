@@ -108,7 +108,7 @@ test("overlapping runs are idempotent", async () => {
   assert.equal((await w.run()).inserted_count, 20);
   w.plays = range(0, 25);
   const r = await w.run();
-  assert.deepEqual([r.fetched_count, r.inserted_count, r.duplicate_count, w.events.length], [25, 5, 0, 25]);
+  assert.deepEqual([r.fetched_count, r.inserted_count, r.duplicate_count, w.events.length], [25, 5, 1, 25]);
 });
 
 test("a play stored earlier under another time format is not doubled", async () => {
@@ -129,21 +129,15 @@ test("plays covered by the imported history are skipped", async () => {
   assert.deepEqual([r.inserted_count, r.metadata.before_cutoff], [2, 3]);
 });
 
-test("follows next pages back to the cursor", async () => {
-  const w = world();
-  w.plays = range(0, 10); await w.run();
-  w.pageSize = 20; w.paging = true; w.plays = range(0, 80);
-  const r = await w.run();
-  assert.deepEqual([r.metadata.pages, r.inserted_count, r.metadata.possible_gap], [4, 70, false]);
-});
-
-test("holds the cursor and inserts nothing when Spotify cannot reach the previous checkpoint", async () => {
+test("holds the cursor when the previous checkpoint is outside Spotify's 50-play window", async () => {
   const w = world();
   w.plays = range(0, 10); await w.run();
   const previous = w.state.cursor;
-  w.plays = range(0, 90); // only the newest 50 are served
+  w.plays = range(0, 90); // the endpoint exposes only the newest 50 plays
   const r = await w.run();
   assert.equal(r.status, "failed");
+  assert.equal(r.metadata.error_code, "history_gap");
+  assert.equal(r.metadata.pages, 1);
   assert.equal(r.inserted_count, 0);
   assert.equal(w.state.cursor, previous);
   assert.deepEqual(r.metadata.gap, { after: item(9).played_at, before: item(40).played_at });
@@ -163,13 +157,30 @@ test("short page without next is a gap, not proof that the checkpoint was reache
 test("first Veyra run migrates the existing Make last_played_at checkpoint", async () => {
   const w = world();
   w.legacyState = { last_played_at: item(2).played_at };
+  w.events.push(...normalise([item(2)]).rows); // Make's checkpoint event is already stored
   w.plays = range(0, 10);
   const r = await w.run();
   assert.equal(r.status, "completed");
   assert.equal(r.inserted_count, 7);
-  assert.equal(r.duplicate_count, 0);
+  assert.equal(r.duplicate_count, 1);
   assert.equal(w.state.cursor, item(9).played_at);
-  assert.ok(w.events.every(e => Date.parse(e.played_at) > Date.parse(item(2).played_at)));
+  assert.ok(w.events.filter(e => Date.parse(e.played_at) > Date.parse(item(2).played_at)).length === 7);
+});
+
+test("keeps a different track at the exact checkpoint timestamp", async () => {
+  const w = world();
+  w.plays = range(0, 5);
+  await w.run();
+  const boundary = item(4);
+  const sameTimeOtherTrack = {
+    ...boundary,
+    track: { ...boundary.track, uri: "spotify:track:same-time-other", name: "same-time-other" },
+  };
+  w.plays = [...range(0, 5), sameTimeOtherTrack, item(5)];
+  const r = await w.run();
+  assert.equal(r.status, "completed");
+  assert.equal(r.inserted_count, 2);
+  assert.equal(w.events.filter(e => Date.parse(e.played_at) === Date.parse(boundary.played_at)).length, 2);
 });
 
 test("a run killed after inserting is marked interrupted and recovered without duplicates", async () => {

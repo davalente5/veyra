@@ -167,8 +167,9 @@ async function capture(ctx, db, state, m) {
     m.gap = { after: state.cursor, before: oldest.length ? new Date(Math.min(...oldest)).toISOString() : null };
     throw new CaptureError("history_gap", "Spotify's available window did not reach the previous checkpoint; cursor held");
   }
-  // The boundary item itself was already captured. Only process plays newer than it.
-  const candidates = state.cursor ? items.filter(i => Date.parse(i.played_at) > Date.parse(state.cursor)) : items;
+  // Reprocess the boundary timestamp: another track can share that exact instant.
+  // Existing-event checks and database unique keys discard the already-stored boundary play.
+  const candidates = state.cursor ? items.filter(i => Date.parse(i.played_at) >= Date.parse(state.cursor)) : items;
   const { rows, invalid, unsupported } = normalise(candidates);
   m.invalid = invalid;
   m.unsupported = unsupported;
