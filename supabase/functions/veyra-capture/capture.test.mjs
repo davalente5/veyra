@@ -129,21 +129,15 @@ test("plays covered by the imported history are skipped", async () => {
   assert.deepEqual([r.inserted_count, r.metadata.before_cutoff], [2, 3]);
 });
 
-test("follows next pages back to the cursor", async () => {
-  const w = world();
-  w.plays = range(0, 10); await w.run();
-  w.pageSize = 20; w.paging = true; w.plays = range(0, 80);
-  const r = await w.run();
-  assert.deepEqual([r.metadata.pages, r.inserted_count, r.metadata.possible_gap], [4, 70, false]);
-});
-
-test("holds the cursor and inserts nothing when Spotify cannot reach the previous checkpoint", async () => {
+test("holds the cursor when the previous checkpoint is outside Spotify's 50-play window", async () => {
   const w = world();
   w.plays = range(0, 10); await w.run();
   const previous = w.state.cursor;
-  w.plays = range(0, 90); // only the newest 50 are served
+  w.plays = range(0, 90); // the endpoint exposes only the newest 50 plays
   const r = await w.run();
   assert.equal(r.status, "failed");
+  assert.equal(r.metadata.error_code, "history_gap");
+  assert.equal(r.metadata.pages, 1);
   assert.equal(r.inserted_count, 0);
   assert.equal(w.state.cursor, previous);
   assert.deepEqual(r.metadata.gap, { after: item(9).played_at, before: item(40).played_at });
