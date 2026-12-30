@@ -112,7 +112,7 @@ UPDATE public.flowforge_sync_state
 SET state_value = state_value || jsonb_build_object('extra_marker', 'preserve-me')
 WHERE state_key = 'spotify_recently_played';
 
-\i supabase/migrations/20261230123000_fix_monotonic_spotify_sync_checkpoint.sql
+\i supabase/migrations/20261230150644_fix_monotonic_spotify_sync_checkpoint.sql
 
 -- CREATE OR REPLACE must preserve the production owner, SECURITY DEFINER mode,
 -- hardened search_path, and the existing service_role-only execute ACL.
