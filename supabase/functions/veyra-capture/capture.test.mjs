@@ -483,7 +483,7 @@ for (const rpc of ["renew", "commit"]) for (const body of [false, null, "true", 
   });
 }
 
-test("a full page of one-millisecond ties fails closed instead of silently losing overflow", async () => {
+test("a full page of one-millisecond ties stores known plays but holds the cursor", async () => {
   const w = world();
   w.plays = range(0, 2); await w.run();
   const previous = w.state.cursor;
@@ -495,7 +495,13 @@ test("a full page of one-millisecond ties fails closed instead of silently losin
   w.pageSize = 50;
   w.plays = tied;
   const r = await w.run();
-  assert.deepEqual([r.status, r.metadata.error_code, r.inserted_count, w.state.cursor], [
-    "failed", "timestamp_tie_overflow", 0, previous,
+  assert.deepEqual([r.status, r.metadata.error_code, r.inserted_count, w.events.length, w.state.cursor], [
+    "failed", "timestamp_tie_overflow", 50, 52, previous,
+  ]);
+
+  // Repeated ambiguous polls must be idempotent: the known page is already stored.
+  const retry = await w.run();
+  assert.deepEqual([retry.status, retry.metadata.error_code, retry.inserted_count, w.events.length, w.state.cursor], [
+    "failed", "timestamp_tie_overflow", 0, 52, previous,
   ]);
 });
