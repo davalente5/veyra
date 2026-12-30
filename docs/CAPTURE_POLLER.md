@@ -1,0 +1,76 @@
+# veyra-capture (tested with simulated services, NOT deployed)
+
+Polls Spotify Recently Played from a Supabase Edge Function, as a replacement for Make scenario 7632594.
+No table changes: it uses `listening_events`, `flowforge_sync_runs` and one `flowforge_sync_state` row (`veyra_capture`).
+
+## Behaviour
+| Case | Handling |
+| --- | --- |
+| Overlap | Always requests the newest 50; matches stored plays on time + track, then `ignore-duplicates` on `event_key` |
+| Pagination | Follows `next` back to the cursor, at most 5 pages |
+| More than 50 since last run | `metadata.possible_gap` with the time range. Cannot be recovered from Spotify |
+| Cursor | Advances only after every row is stored |
+| Killed run | Marked `failed / interrupted` after 5 minutes; the next run refetches |
+| Rotated refresh token | Encrypted with `TOKEN_KEY` (AES-GCM) and saved immediately |
+| `invalid_grant` | Stops calling Spotify until a new `SPOTIFY_REFRESH_TOKEN` is set |
+| 401 | Refresh once |
+| 429 | Waits up to 10 s; otherwise, or on quota errors, skips runs until `Retry-After` |
+| 5xx, network, timeout | Three attempts with backoff |
+| Rejected row | Inserted row by row; counted in `failed`, cursor held |
+
+Run columns: `fetched_count`, `inserted_count`, `duplicate_count`. In `metadata`: `failed`, `skipped`
+(`invalid`, `unsupported`, `before_cutoff`), `pages`, `error_code`, `possible_gap`.
+Skipped calls (run in progress, rate limited) are reported in the response and write no run row.
+`raw_event` holds catalogue track length and context only. `ms_played` stays null.
+
+## Limits
+- Spotify's reference says recently played does not support podcast episodes. Get episodes from the Extended
+  Streaming History export. Currently-playing observations would not be completed streams, so none are collected.
+- Community reports say about 50 plays is all the endpoint serves, whatever cursor is used (not tested here).
+- Spotify documentation or community pages mention a 30-second minimum, but stats.fm's synced data suggests
+  skips can appear. Unverified, so the schedule assumes every play counts.
+
+## Schedule: every 10 minutes
+In the imported history, plays over 30 s never exceeded 49 in an hour. Counting all plays, more than 50 fell
+within 60 minutes on 192 of 1,138 days, and within 15 minutes on 33 days and within 10 minutes on 20 days (bulk skipping can still outrun any schedule).
+The 10-minute figures: at most 12 plays over 30 s, at most 324 counting all plays. This is measured from export
+timestamps with a trailing SQL window; it lowers the risk of loss but does not prevent it.
+
+## Owner setup (each needs approval)
+1. Spotify developer app, authorised with `user-read-recently-played`. Refresh tokens last 6 months from
+   authorisation and refreshing does not extend this
+   ([Spotify, 2026-06-18](https://developer.spotify.com/blog/2026-06-18-refresh-token-expiration)).
+   This patch has no helper for the one-time authorisation; the owner obtains the refresh token separately.
+2. Function secrets: `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_REFRESH_TOKEN`, `POLL_SECRET`,
+   `TOKEN_KEY` (two long random strings). Never put values in chat or git.
+3. `supabase functions deploy veyra-capture --no-verify-jwt`
+4. Enable the `pg_cron` and `pg_net` extensions (not installed as of 2026-12-30, despite older project notes),
+   then store the poll secret in Vault and schedule:
+
+```sql
+select vault.create_secret('<poll secret>', 'veyra_poll_secret');
+select cron.schedule('veyra-capture', '*/10 * * * *', $$
+  select net.http_post(
+    url := 'https://vtgulubfqowbbsafpigh.supabase.co/functions/v1/veyra-capture',
+    headers := jsonb_build_object('x-poll-secret',
+      (select decrypted_secret from vault.decrypted_secrets where name = 'veyra_poll_secret')),
+    timeout_milliseconds := 60000);
+$$);
+```
+
+Supabase notes that database login roles can read `pg_net` request headers while a request is queued.
+
+## Rollout and rollback
+Run beside Make for 48 hours and compare runs, then switch off Make live capture.
+Rollback: `select cron.unschedule('veyra-capture');` and re-enable Make.
+
+## Before relying on it
+Run against local PostgREST 12.2.8 and Postgres 16, but never against real Spotify or FlowForge.
+Rows it writes carry `raw_event->>'captured_by' = 'veyra-capture'`, so they can be audited. Check the first runs by hand.
+
+## Local rehearsal (no cloud access)
+Load `rehearsal/schema.sql` into an empty local database (never FlowForge), start PostgREST with a JWT secret,
+then: `PGRST_URL=http://127.0.0.1:3000 SERVICE_JWT=<local jwt> node supabase/functions/veyra-capture/rehearsal/run.mjs`
+
+## Tests
+`node --test supabase/functions/veyra-capture/capture.test.mjs` (also passes under `deno test`).
