@@ -28,6 +28,13 @@ if [[ "$wins" -ne 1 ]]; then
 fi
 echo "PASS: exactly one of two simultaneous owners acquired the lease"
 
+# The current owner can renew; a different owner and a stale token cannot.
+renewed="$(psql "$DATABASE_URL" -XAtqc "select public.veyra_renew_capture_lease('veyra-capture', '$stale', $stale_token, 120)")"
+if [[ "$renewed" != "t" ]]; then echo "FAIL: current owner could not renew"; exit 1; fi
+not_renewed="$(psql "$DATABASE_URL" -XAtqc "select public.veyra_renew_capture_lease('veyra-capture', '$owner_c', $stale_token, 120)")"
+if [[ "$not_renewed" != "f" ]]; then echo "FAIL: different owner renewed lease"; exit 1; fi
+echo "PASS: renewal requires the current owner and fencing token"
+
 # A third owner cannot take a lease that has not expired.
 blocked="$(psql "$DATABASE_URL" -XAtqc "select coalesce(public.veyra_acquire_capture_lease('veyra-capture', '$owner_c', 120), -1)")"
 if [[ "$blocked" != "-1" ]]; then echo "FAIL: active lease was stolen (token $blocked)"; exit 1; fi
@@ -39,10 +46,14 @@ next_token="$(psql "$DATABASE_URL" -XAtqc "select public.veyra_acquire_capture_l
 if [[ "$next_token" -le "$winner_token" ]]; then echo "FAIL: fencing token did not increase"; exit 1; fi
 echo "PASS: reacquisition increases the fencing token"
 
-# Old owner cannot commit after its lease expired and a newer owner acquired.
+# Old owner cannot renew, release, or commit after a newer owner acquired.
+stale_renew="$(psql "$DATABASE_URL" -XAtqc "select public.veyra_renew_capture_lease('veyra-capture', '$stale', $stale_token, 120)")"
+if [[ "$stale_renew" != "f" ]]; then echo "FAIL: stale owner renewed the lease"; exit 1; fi
+stale_release="$(psql "$DATABASE_URL" -XAtqc "select public.veyra_release_capture_lease('veyra-capture', '$stale', $stale_token)")"
+if [[ "$stale_release" != "f" ]]; then echo "FAIL: stale owner released the newer lease"; exit 1; fi
 stale_commit="$(psql "$DATABASE_URL" -XAtqc "select public.veyra_commit_capture_state('veyra-capture', '$stale', $stale_token, 'veyra_capture', '{\"cursor\":\"stale\"}'::jsonb)")"
 if [[ "$stale_commit" != "f" ]]; then echo "FAIL: stale owner was allowed to commit"; exit 1; fi
-echo "PASS: stale owner cannot overwrite saved state"
+echo "PASS: stale owner cannot renew, release, or overwrite saved state"
 
 fresh_commit="$(psql "$DATABASE_URL" -XAtqc "select public.veyra_commit_capture_state('veyra-capture', '$owner_c', $next_token, 'veyra_capture', '{\"cursor\":\"fresh\"}'::jsonb)")"
 if [[ "$fresh_commit" != "t" ]]; then echo "FAIL: current lease owner could not commit"; exit 1; fi
