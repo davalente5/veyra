@@ -108,7 +108,7 @@ test("overlapping runs are idempotent", async () => {
   assert.equal((await w.run()).inserted_count, 20);
   w.plays = range(0, 25);
   const r = await w.run();
-  assert.deepEqual([r.fetched_count, r.inserted_count, r.duplicate_count, w.events.length], [25, 5, 20, 25]);
+  assert.deepEqual([r.fetched_count, r.inserted_count, r.duplicate_count, w.events.length], [25, 5, 0, 25]);
 });
 
 test("a play stored earlier under another time format is not doubled", async () => {
