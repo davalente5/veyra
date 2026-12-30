@@ -46,3 +46,30 @@ begin
   assert (select count(*) from listening_events) = 3, 'bad batch must store nothing';
   raise notice 'PASS: all ingest checks';
 end $$;
+
+-- Checkpoint trigger (simplified from the live one): the last inserted row wins.
+create table public.flowforge_sync_state (state_key text primary key, last_played_at timestamptz not null);
+create function public.track_state() returns trigger language plpgsql as $$
+begin
+  insert into flowforge_sync_state values ('spotify_recently_played', new.played_at)
+    on conflict (state_key) do update set last_played_at = excluded.last_played_at;
+  return new;
+end $$;
+create trigger trg_state after insert on listening_events for each row execute function track_state();
+
+do $$
+declare newest_first jsonb := jsonb_build_array(
+  pg_temp.item('2026-12-30T10:00:00.000Z','n'), pg_temp.item('2026-12-30T09:00:00.000Z','m'));
+  oldest_first jsonb;
+begin
+  begin
+    perform ingest_spotify_recently_played(newest_first);
+    assert (select last_played_at from flowforge_sync_state) = '2026-12-30T09:00:00Z', 'unsorted batch moves checkpoint to oldest';
+    raise exception 'undo';
+  exception when raise_exception then null;
+  end;
+  select jsonb_agg(x order by x->>'played_at') into oldest_first from jsonb_array_elements(newest_first) x;
+  perform ingest_spotify_recently_played(oldest_first);
+  assert (select last_played_at from flowforge_sync_state) = '2026-12-30T10:00:00Z', 'sorted batch keeps newest';
+  raise notice 'PASS: checkpoint ordering';
+end $$;

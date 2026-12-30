@@ -17,6 +17,12 @@ A run costs 2 credits whatever the number of plays. Body mapping is copied from 
 Recommended: 2 h, and move to the Supabase poller before about 24 January. The figures assume a 50-item
 window and fixed buckets; other scenarios also spend credits.
 
+## Why the items are sorted oldest first
+The live table has an `AFTER INSERT` row trigger (`trg_veyra_recent_played_state`) that copies each inserted
+row's `played_at` into the saved checkpoint, so the last row inserted wins. Spotify returns newest first,
+which would leave the checkpoint on the oldest new play of each batch. The Supabase poller takes that value
+as its starting point. `sort(...; "asc"; "played_at")` makes the newest play land last.
+
 ## Why `after`
 The RPC has no export cutoff, so the newest 50 plays could include ones already imported under other
 keys. `after` = 2026-12-28T00:00:00Z excludes them. Spotify does not document which 50 it returns if more
