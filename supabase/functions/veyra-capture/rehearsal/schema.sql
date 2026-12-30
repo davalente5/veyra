@@ -40,3 +40,15 @@ alter table public.flowforge_sync_state enable row level security;
 grant usage on schema public to service_role;
 grant all on all tables in schema public to service_role;
 grant all on all sequences in schema public to service_role;
+
+create table public.veyra_spotify_credentials (
+  singleton boolean primary key default true check (singleton),
+  encrypted_refresh_token jsonb not null,
+  spotify_user_id text not null,
+  spotify_display_name text,
+  granted_scope text not null,
+  authorized_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table public.veyra_spotify_credentials enable row level security;
+grant all on public.veyra_spotify_credentials to service_role;
