@@ -19,7 +19,7 @@ No table changes: it uses `listening_events`, `flowforge_sync_runs` and one `flo
 | Rejected row | Inserted row by row; counted in `failed`, cursor held |
 
 Run columns: `fetched_count`, `inserted_count`, `duplicate_count`. In `metadata`: `failed`, `skipped`
-(`invalid`, `unsupported`, `before_cutoff`), `late`, `pages`, `error_code`, `possible_gap`.
+(`invalid`, `unsupported`, `before_cutoff`), `late` (new plays older than the prior cursor), `pages`, `error_code`, `possible_gap`.
 Skipped calls (run in progress, rate limited) are reported in the response and write no run row.
 `raw_event` holds catalogue track length and context only. `ms_played` stays null.
 
