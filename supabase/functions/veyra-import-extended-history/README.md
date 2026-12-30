@@ -13,6 +13,10 @@ This directory tracks the source currently returned by Supabase for deployed fun
 - It resets the fixed batch record to `running` and does not refuse a repeated invocation after the batch is already completed.
 - The import is already complete. Do not invoke this endpoint again.
 
+## Invocation check
+
+A read-only Supabase Edge Function log search for this exact function path returned no invocation records in the 24-hour window from 2026-12-29 14:10 UTC to 2026-12-30 14:10 UTC. This is useful evidence that the endpoint was not observed being called during that window; it does **not** establish that no older or external caller exists. Continue the caller review before retirement.
+
 ## Required remediation before any future import
 
 1. Establish whether any legitimate caller still depends on this endpoint. Inspect invocation logs and operational records without invoking it.
