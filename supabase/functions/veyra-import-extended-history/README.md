@@ -9,7 +9,7 @@ This directory tracks the source currently returned by Supabase for deployed fun
 - Supabase's platform-level JWT verification is enabled, but the function does not authenticate the bearer token to a user identity or enforce an owner-only allowlist before constructing a service-role client.
 - The function writes to `listening_events` in batches of 500 while parsing. A later parse, row-count, or reconciliation failure does not roll back earlier batches.
 - `EXPECTED_SHA256` is a hard-coded constant. The source does not calculate a SHA-256 digest from the received bytes or compare the received file against that digest.
-- The function writes that constant to `flowforge_import_batches.file_checksum` as if it had verified the file.
+- The hard-coded checksum differs from the checksum recorded for the completed canonical import batch. The function would write its constant to `flowforge_import_batches.file_checksum` as if it had verified the file.
 - It resets the fixed batch record to `running` and does not refuse a repeated invocation after the batch is already completed.
 - The import is already complete. Do not invoke this endpoint again.
 
@@ -22,8 +22,6 @@ Two inactive Make scenarios were found. Both have zero incomplete executions; ne
 - The newer scenario's failure occurred after the file was fetched but before a successful importer response. Neither scenario's recorded run is a successful import confirmation. The canonical archive is nevertheless already imported and reconciled through the separate completed import workflow.
 
 A read-only search of the Supabase invocation logs and Make run history for this 24-hour window found no successful execution of these two scenarios. This is not proof that no other caller or older workflow exists. Keep both scenarios inactive while reviewing dependencies; do not delete them or replay their runs.
-
-## Required remediation before any future import
 
 ## Required remediation before any future import
 
