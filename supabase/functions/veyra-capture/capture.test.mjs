@@ -79,7 +79,7 @@ function world() {
         const t = Date.parse(c.slice(4));
         rows = rows.filter(r => c.startsWith("gte.") ? Date.parse(r.played_at) >= t : Date.parse(r.played_at) <= t);
       }
-      if (q.get("order") === "played_at.desc") rows = [...rows].sort((a, b) => Date.parse(b.played_at) - Date.parse(a.played_at)).slice(0, 1);
+      if (q.get("order")?.startsWith("played_at.desc")) rows = [...rows].sort((a, b) => Date.parse(b.played_at) - Date.parse(a.played_at)).slice(0, 1);
       return json(rows);
     }
     if (name === "POST listening_events") {
@@ -547,6 +547,16 @@ test("a gap is not recorded or skipped if storing its plays fails", async () => 
   w.faults.push({ name: "POST listening_events", times: 3, status: 503 });
   await w.run();
   assert.deepEqual([w.state.cursor, w.state.gaps], [previous, undefined]);
+});
+
+test("first run uses the maximum stored play when the legacy trigger checkpoint regressed", async () => {
+  const w = world();
+  w.legacyState = { last_played_at: item(2).played_at }; // trigger pointer regressed
+  w.events.push(...normalise([item(8)]).rows); // actual maximum stored event is later
+  w.window = 5; // only items 5..9 are returned
+  w.plays = range(0, 10);
+  const r = await w.run();
+  assert.deepEqual([r.status, r.inserted_count, w.state.cursor], ["completed", 4, item(9).played_at]);
 });
 
 test("a play that appears late, older than the cursor, is captured exactly once", async () => {
