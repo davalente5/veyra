@@ -315,6 +315,10 @@ export async function handle(req, env, deps = {}) {
   const db = store(ctx);
   const iso = ms => new Date(ms).toISOString();
   const started = ctx.now();
+  // Bound the whole worker lifecycle, including database setup, and reserve a shorter
+  // Spotify polling window so persistence and cleanup retain time.
+  ctx.captureDeadlineAt = started + FUNCTION_DEADLINE_MS;
+  ctx.spotifyDeadlineAt = started + CAPTURE_BUDGET_MS;
   const m = { fetched: 0, inserted: 0, duplicate: 0, failed: 0, invalid: 0, unsupported: 0, before_cutoff: 0, late: 0, pages: 0 };
   let lease = null;
   try {
@@ -336,8 +340,6 @@ export async function handle(req, env, deps = {}) {
 
       const [run] = await db.startRun({ source: SOURCE, status: "running", started_at: iso(started), metadata: { runner: RUNNER } });
       let status = "completed", error = null, code = null;
-      ctx.captureDeadlineAt = started + FUNCTION_DEADLINE_MS;
-      ctx.spotifyDeadlineAt = started + CAPTURE_BUDGET_MS;
       try {
         await capture(ctx, db, state, m, lease);
         delete state.blocked_until;
