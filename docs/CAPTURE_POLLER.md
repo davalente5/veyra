@@ -94,4 +94,4 @@ Not covered, and not verifiable from the documentation:
 - more plays at one timestamp than fit on a page (50);
 - ties that fall outside whatever history Spotify is willing to return (community reports say 50 items);
 - the same track twice at the same millisecond, which is stored once;
-- late-arriving plays can only be recovered when Spotify includes them in the pages returned during the current poll; the poller now reconciles every fetched boundary-page item, including records older than the saved cursor. It cannot recover records outside Spotify's returned window.
+- late-arriving plays can only be recovered when Spotify includes them in the pages returned during the current poll; the poller now reconciles all fetched pages, including records older than the saved cursor. It cannot recover records outside Spotify's returned window.
