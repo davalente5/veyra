@@ -37,6 +37,21 @@ async function sameSecret(a, b) {
   return diff === 0;
 }
 
+// Accepts the POLL_SECRET function secret, or the scheduler secret held in Vault.
+async function authorised(ctx, given) {
+  const { env } = ctx;
+  if (!given) return false;
+  if (env.POLL_SECRET && await sameSecret(given, env.POLL_SECRET)) return true;
+  if (!/^[0-9a-f]{64}$/.test(given) || !env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return false;
+  try {
+    return await request(ctx, "Verify poll secret", `${env.SUPABASE_URL}/rest/v1/rpc/veyra_verify_poll_secret`, {
+      method: "POST",
+      headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`, "content-type": "application/json" },
+      body: JSON.stringify({ p_secret: given }),
+    }, { attempts: 2 }) === true;
+  } catch { return false; }
+}
+
 // Retries network errors, timeouts and 5xx. Errors never include response bodies or headers.
 async function request(ctx, label, url, init = {}, { attempts = ATTEMPTS, deadlineAt = ctx.captureDeadlineAt } = {}) {
   for (let n = 1; ; n++) {
@@ -92,7 +107,7 @@ function store(ctx) {
     renewLease: lease => call("Renew capture lease", "rpc/veyra_renew_capture_lease", { method: "POST", headers: headers(), body: JSON.stringify({ p_lease_key: RUNNER, p_owner_id: lease.ownerId, p_fencing_token: lease.token, p_ttl_seconds: LEASE_TTL_S }) }),
     releaseLease: lease => call("Release capture lease", "rpc/veyra_release_capture_lease", { method: "POST", headers: headers(), body: JSON.stringify({ p_lease_key: RUNNER, p_owner_id: lease.ownerId, p_fencing_token: lease.token }) }, { attempts: 1 }),
     saveState: (value, lease) => call("Save fenced state", "rpc/veyra_commit_capture_state", { method: "POST", headers: headers(), body: JSON.stringify({ p_lease_key: RUNNER, p_owner_id: lease.ownerId, p_fencing_token: lease.token, p_state_key: STATE_KEY, p_state_value: value }) }),
-    getSpotifyCredential: () => call("Load Spotify credential", "veyra_spotify_credentials?select=encrypted_refresh_token,spotify_user_id,spotify_display_name,granted_scope,authorized_at&singleton=eq.true"),
+    getSpotifyCredential: () => call("Load Spotify credential", "veyra_spotify_credentials?select=encrypted_refresh_token,spotify_user_id,spotify_display_name,granted_scope,authorized_at&singleton=eq.true", { headers: headers() }),
     saveSpotifyCredential: value => call("Save rotated Spotify credential", "veyra_spotify_credentials?on_conflict=singleton", { method: "POST", headers: headers("resolution=merge-duplicates,return=minimal"), body: JSON.stringify(value) }),
     insertEvents: rows => call("Insert", "listening_events?on_conflict=event_key", { method: "POST", headers: headers("resolution=ignore-duplicates,return=representation"), body: JSON.stringify(rows) }),
     // Not retried: a lost response would create a second run row.
@@ -345,7 +360,7 @@ async function storePlays(db, items, m, lease, previousCursor) {
 export async function handle(req, env, deps = {}) {
   const ctx = { env, fetch: deps.fetch ?? fetch, now: deps.now ?? Date.now, sleep: deps.sleep ?? (ms => new Promise(r => setTimeout(r, ms))), timeoutMs: deps.timeoutMs ?? 10_000 };
   if (req.method !== "POST") return new Response("Use POST", { status: 405 });
-  if (!env.POLL_SECRET || !(await sameSecret(req.headers.get("x-poll-secret") ?? "", env.POLL_SECRET)))
+  if (!(await authorised(ctx, req.headers.get("x-poll-secret") ?? "")))
     return new Response("Unauthorized", { status: 401 });
   const missing = ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", "TOKEN_KEY"].filter(k => !env[k]);
   if (missing.length) return Response.json({ error: "missing configuration", missing }, { status: 500 });

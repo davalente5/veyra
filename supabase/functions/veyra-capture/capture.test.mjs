@@ -631,3 +631,27 @@ test("a play that appears late, older than the cursor, is captured exactly once"
   const again = await w.run();
   assert.deepEqual([again.inserted_count, w.events.length], [0, 5]);
 });
+
+test("accepts the Vault-held scheduler secret only when the database confirms it", async () => {
+  const env = { SUPABASE_URL: "http://db", SUPABASE_SERVICE_ROLE_KEY: "k" };
+  const call = answer => handle(new Request("http://f", { method: "POST", headers: { "x-poll-secret": "a".repeat(64) } }), env,
+    { fetch: async () => new Response(JSON.stringify(answer)), sleep: async () => {} });
+  assert.equal((await call(false)).status, 401);
+  assert.equal((await call(true)).status, 500); // authorised, then stops on missing Spotify configuration
+});
+
+test("every database request carries the API key", async () => {
+  const env = { SUPABASE_URL: "http://db", SUPABASE_SERVICE_ROLE_KEY: "k", POLL_SECRET: "p", SPOTIFY_CLIENT_ID: "i", SPOTIFY_CLIENT_SECRET: "s", TOKEN_KEY: "t" };
+  const bare = [];
+  let loadedCredential = false;
+  const fetch = async (url, init = {}) => {
+    if (url.startsWith("http://db") && !init.headers?.apikey) bare.push(url);
+    if (url.includes("veyra_spotify_credentials")) loadedCredential = true;
+    const body = url.includes("acquire") ? 1 : url.includes("renew") || url.includes("commit") ? true
+      : url.includes("flowforge_sync_runs") && init.method === "POST" ? [{ id: 1 }] : [];
+    return new Response(JSON.stringify(body));
+  };
+  await handle(new Request("http://f", { method: "POST", headers: { "x-poll-secret": "p" } }), env, { fetch, sleep: async () => {} });
+  assert.ok(loadedCredential);
+  assert.deepEqual(bare, []);
+});
