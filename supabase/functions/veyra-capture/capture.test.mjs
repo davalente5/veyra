@@ -161,7 +161,7 @@ test("a play stored earlier under another time format is not doubled", async () 
 
 test("plays covered by the imported history are skipped", async () => {
   const w = world();
-  w.events.push({ event_key: "archive:1", played_at: item(2).played_at, source: "spotify_extended_history" });
+  w.events.push({ event_key: "archive:1", played_at: item(2).played_at, track_uri: item(2).track.uri, source: "spotify_extended_history" });
   w.plays = range(0, 5);
   const r = await w.run();
   assert.deepEqual([r.inserted_count, r.metadata.before_cutoff], [2, 3]);
