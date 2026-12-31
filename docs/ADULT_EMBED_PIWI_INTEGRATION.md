@@ -138,7 +138,7 @@ The owner installed curl 8.24.0 and ran anonymous GET requests from their Androi
 - `GET /api/v1/search?per_page=1`: HTTP/2 200; JSON contained pagination (`page`, `per_page`, `total`, `pages`, `next_page`), result metadata and an `embed` object with `url`, `iframe` and `responsive_iframe` fields. One observed result ID was 7261403.
 - `GET /api/v1/videos/7261403`: HTTP 200; returned structured video metadata and the embed object.
 - `GET /api/v1/videos/7261403/status`: HTTP 200; response was `{"id":7261403,"active":true,"complete":true,"removed_at":null}`.
-- Related-video route: the docs and route are verified, but a successful runtime response has not yet been supplied in the chat.
+- `GET /api/v1/videos/7261403/related?limit=2`: owner-provided Android Termux output returned HTTP 200 with two JSON records. This verifies the related-video route and `limit` parameter from that phone.
 
 These are owner-reported live tests, not tests executed by GitHub Actions or independently repeated from this environment. They prove API reachability and JSON responses from that phone at that time, not browser CORS, iframe playback, continued availability, licensing rights, or Piwi connectivity.
 
@@ -146,9 +146,9 @@ Still not verified:
 - Browser CORS from a real Veyra/Atlas deployment origin.
 - A custom MCP or GitHub connector in the user's Piwi free-chat account.
 - Any end-to-end Piwi tool call, public deployment or actual player playback.
-- Related-video runtime response.
+- Runtime startup and MCP handshake in a supported host, including the six-tool listing and one successful read-only catalogue call.
 
-Next safe implementation step: create a small, standalone, read-only local proof of concept that wraps AdultEmbed's public v1 routes with bounded inputs and validated JSON outputs. Keep it outside Veyra's production schema and separate from Spotify listening data. Test it locally first; only then decide whether any hosting or Piwi API spend is justified. Do not deploy or publish adult content until jurisdictional compliance and age controls are confirmed.
+Next safe validation step: run the existing read-only stdio MCP server in a supported GitHub Copilot cloud sandbox or personal-MCP host, then verify dependency startup, the MCP handshake, all six advertised tools, and one small read-only catalogue call. Keep it separate from Spotify listening data and Veyra's production schema. Do not deploy a remote endpoint or spend on Piwi's API merely to bypass an unverified host connection. Do not deploy or publish adult content until jurisdictional compliance and age controls are confirmed.
 
 ## First-party references
 
