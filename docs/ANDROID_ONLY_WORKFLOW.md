@@ -79,6 +79,6 @@ Repository MCP settings require administrator access and configured tools may be
 
 Owner-provided Android Termux output on 31 December 2026 confirmed anonymous search, video details, status, and related-video requests. The related request for video ID `7261403` with `limit=2` returned HTTP 200 and two JSON records. This confirms the live route used by the MCP wrapper.
 
-A regression test now checks that the wrapper constructs `/api/v1/videos/7261403/related?limit=2` correctly. GitHub Actions must pass on the new test commit before the update is marked CI-verified. The previously verified commit `f6282e74db5165c7ffab6e8991294e177aea315e` passed push run #40 and pull-request run #41; those runs predate the new test.
+A regression test checks that the wrapper constructs `/api/v1/videos/7261403/related?limit=2` correctly. GitHub Actions verification is complete for commit `9d86e90d5711e3b0ce4b6e7fc506a21a4bfdd9e1`: push run **#48** and pull-request run **#49** both completed successfully, including the related-route regression test.
 
 No further phone-side API request is needed for this related-route check. An MCP host connection and end-to-end Piwi connection remain unverified. Continue repository work from Android through ChatGPT's connected GitHub tools; no computer is required.
