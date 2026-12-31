@@ -16,7 +16,31 @@ npm test
 npm start
 ```
 
-Configure your MCP host to launch `node` with the absolute path to `src/index.js`, using this directory as the working directory. Example:
+Configure your MCP host to launch `node` with the absolute path to `src/index.js`, using this directory as the working directory.
+
+### GitHub Copilot CLI
+
+Copilot CLI supports local stdio and remote HTTP/SSE MCP servers. On a supported Linux, macOS, or Windows environment, install Copilot CLI and authenticate with GitHub. From the repository root, add this server (adjust the path if your checkout is elsewhere):
+
+```sh
+copilot mcp add adultembed -- node "$PWD/integrations/adultembed-mcp/src/index.js"
+copilot mcp list
+```
+
+Then start `copilot`, run `/mcp` or `/mcp list`, and confirm that `adultembed` is connected. Ask Copilot to use `adultembed_search` with a small page size to verify a real tool call.
+
+### Visual Studio Code with Copilot
+
+Open the repository in VS Code, select Copilot as the agent, then open **Chat: Open Customizations → MCP Servers → Add Server**. Choose **Command (stdio)**, set the command to `node`, and add the absolute path to `integrations/adultembed-mcp/src/index.js` as its argument. Keep the server in your personal configuration unless you deliberately want to share a project-level configuration. Review the trust prompt, then use **MCP: List Servers** to verify it is connected.
+
+### Host compatibility notes
+
+- These instructions are for the Copilot CLI and VS Code Copilot agent, not the GitHub website's ordinary code-search/chat box.
+- GitHub Copilot cloud agent and code review use repository-level MCP configuration and have different networking/authentication constraints. A local stdio process on your phone cannot be reached by GitHub's cloud agent.
+- GitHub documents Linux, macOS, and Windows for Copilot CLI. Android/Termux is not an officially supported platform; a current open Copilot CLI issue reports native runtime incompatibility with Termux. Use a supported computer or a properly authenticated remote MCP host instead. Do not install unofficial patched binaries or expose an unauthenticated server just to bypass this.
+- A remote MCP deployment is not included here. It needs authenticated access, an approved hosting choice, and a real client-side connection test.
+
+Example generic stdio configuration:
 
 ```json
 {
@@ -52,4 +76,6 @@ Inputs are bounded. Requests time out after 12 seconds by default; override with
 
 Owner-provided Android Termux output on 31 December 2026 confirmed anonymous search, video details, and status requests. The related route has not yet been confirmed by a successful runtime response in this conversation.
 
-A Node built-in test suite covers request construction, JSON parsing, HTTP error handling, non-JSON handling, and timeout validation. GitHub Actions completed successfully for both the push and pull-request events on commit `65c8f3fcd0cef4f705ef8b77147fa45ef5da8444` (31 December 2026, WAT). The official API documentation has been checked and the related endpoint's `limit` parameter is used. A successful live related-route response, MCP Inspector validation, remote deployment, and end-to-end Piwi connection remain pending.
+A Node built-in test suite covers request construction, JSON parsing, HTTP error handling, non-JSON handling, and timeout validation. **GitHub Actions succeeded** for both the push and pull-request events on commit `65c8f3fcd0cef4f705ef8b77147fa45ef5da8444` (31 December 2026, WAT). In both runs, dependency installation, the test suite, and the syntax check passed.
+
+Still pending: a local install on a supported Copilot host, MCP Inspector validation, a successful related-route runtime response, an authenticated remote deployment, and an end-to-end Piwi connection.
