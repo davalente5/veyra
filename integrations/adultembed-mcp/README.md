@@ -33,10 +33,46 @@ Then start `copilot`, run `/mcp` or `/mcp list`, and confirm that `adultembed` i
 
 Open the repository in VS Code, select Copilot as the agent, then open **Chat: Open Customizations → MCP Servers → Add Server**. Choose **Command (stdio)**, set the command to `node`, and add the absolute path to `integrations/adultembed-mcp/src/index.js` as its argument. Keep the server in your personal configuration unless you deliberately want to share a project-level configuration. Review the trust prompt, then use **MCP: List Servers** to verify it is connected.
 
+### GitHub Copilot cloud agent and code review
+
+GitHub also supports repository-level MCP servers for Copilot cloud agent, automations, and code review. This is the phone-friendly route because the agent starts the local stdio process inside GitHub's own runner; it does not need to reach a process running on Android.
+
+After this branch is merged, a repository administrator can configure it on GitHub.com:
+
+1. Open repository **Settings → Copilot → MCP servers**.
+2. Add this JSON configuration, which allowlists only the six read-only tools:
+
+```json
+{
+  "mcpServers": {
+    "adultembed": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["integrations/adultembed-mcp/src/index.js"],
+      "tools": [
+        "adultembed_search",
+        "adultembed_video",
+        "adultembed_video_status",
+        "adultembed_related",
+        "adultembed_trending",
+        "adultembed_categories"
+      ]
+    }
+  }
+}
+```
+
+3. Save the configuration. The repository's `.github/workflows/copilot-setup-steps.yml` installs Node 24 dependencies for the agent environment.
+4. Validate it by assigning a test issue to Copilot and checking the session's **Start MCP Servers** logs for the six tools.
+
+All six tools declare `readOnlyHint: true`, `destructiveHint: false`, and `idempotentHint: true` for MCP clients that inspect tool annotations. The tools still call an external catalogue, so their results must be treated as untrusted external data.
+
+**Important:** GitHub warns that repository-configured MCP tools can be called autonomously without asking for approval. Keep the allowlist restricted to these read-only tools. Copilot cloud agent and code review currently do not support remote OAuth MCP servers in repository settings, so this local stdio design avoids that blocker. No repository MCP setting has been changed by this project update; an administrator must enable it after reviewing the PR.
+
 ### Host compatibility notes
 
 - These instructions are for the Copilot CLI and VS Code Copilot agent, not the GitHub website's ordinary code-search/chat box.
-- GitHub Copilot cloud agent and code review use repository-level MCP configuration and have different networking/authentication constraints. A local stdio process on your phone cannot be reached by GitHub's cloud agent.
+- GitHub Copilot cloud agent and code review can launch this stdio server inside GitHub's runner through repository-level MCP settings after the branch is merged. A process running locally on your phone is not reachable from the cloud agent.
 - GitHub documents Linux, macOS, and Windows for Copilot CLI. Android/Termux is not an officially supported platform; a current open Copilot CLI issue reports native runtime incompatibility with Termux. Use a supported computer or a properly authenticated remote MCP host instead. Do not install unofficial patched binaries or expose an unauthenticated server just to bypass this.
 - A remote MCP deployment is not included here. It needs authenticated access, an approved hosting choice, and a real client-side connection test.
 
