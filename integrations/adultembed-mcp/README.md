@@ -67,6 +67,8 @@ After this branch is merged, a repository administrator can configure it on GitH
 
 All six tools declare `readOnlyHint: true`, `destructiveHint: false`, and `idempotentHint: true` for MCP clients that inspect tool annotations. The tools still call an external catalogue, so their results must be treated as untrusted external data.
 
+**Plan and environment caveat:** GitHub's newer Copilot in the cloud experience on GitHub.com and GitHub Mobile requires a paid Copilot plan; Copilot Free users continue to have the older Copilot Chat experience. In the newer experience, select a **GitHub Actions-based** environment to use repository-level MCP settings and this setup workflow. Cloud sandbox sessions use personal MCP settings/connectors instead and do not run this repository setup workflow.
+
 **Important:** GitHub warns that repository-configured MCP tools can be called autonomously without asking for approval. Keep the allowlist restricted to these read-only tools. Copilot cloud agent and code review currently do not support remote OAuth MCP servers in repository settings, so this local stdio design avoids that blocker. No repository MCP setting has been changed by this project update; an administrator must enable it after reviewing the PR.
 
 ### Host compatibility notes
