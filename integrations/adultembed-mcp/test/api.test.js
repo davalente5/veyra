@@ -39,3 +39,18 @@ test("apiGet validates timeout configuration", async () => {
     /between 1000 and 60000/,
   );
 });
+
+test("related-video requests use the documented v1 route and limit parameter", async (t) => {
+  const originalFetch = globalThis.fetch;
+  let requestedUrl;
+  globalThis.fetch = async (url) => {
+    requestedUrl = new URL(String(url));
+    return new Response(JSON.stringify({ results: [{ id: 2 }] }), { status: 200 });
+  };
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  const data = await apiGet("/videos/7261403/related", { limit: 2 }, {});
+  assert.deepEqual(data, { results: [{ id: 2 }] });
+  assert.equal(requestedUrl.pathname, "/api/v1/videos/7261403/related");
+  assert.equal(requestedUrl.searchParams.get("limit"), "2");
+});
