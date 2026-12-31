@@ -54,9 +54,17 @@ Use this safe handoff instead:
 
 DeepSeek's ordinary chat website does not provide a verified custom MCP configuration flow. DeepSeek Harness has MCP support, but its official documentation does not establish Android/Termux as a supported installation environment. Do not install hypothetical packages such as `deepseek-harness` or `@deep-seek/harness`; they are not verified dependencies for this Node.js MCP server.
 
-## Optional GitHub Mobile route
+## GitHub Mobile and Copilot MCP: current research
 
-GitHub documents a cloud-based Copilot workflow that can be started and reviewed on GitHub Mobile, without running the agent on the phone. The newer Copilot cloud experience requires a paid Copilot plan. Repository-level MCP settings also require repository administrator access and must be configured deliberately. This is optional, not a prerequisite for continuing Veyra through ChatGPT's connected GitHub tools.
+GitHub's official documentation confirms a mobile cloud-agent workflow: in GitHub Mobile, open **New Session**, choose the Veyra repository and branch, and start a cloud session. Cloud sandbox sessions run on GitHub's infrastructure, not on the phone, and can be resumed across mobile and web.
+
+There is a plan-documentation conflict as of 31 December 2026: GitHub's October 28 launch announcement says the new connected Copilot cloud experience is for paid plans, while its current Mobile how-to says Copilot in the cloud is enabled by default for all Copilot plans. Check whether **New Session** appears in the installed app and whether account/organization policy permits it.
+
+Important environment distinction:
+- **Cloud sandbox:** mobile-continuable; supports repository-level and personal MCP servers and GitHub-verified connectors. It does not run GitHub Actions setup steps. This repository's Node dependency installation and stdio MCP startup have not yet been verified in this environment.
+- **GitHub Actions-based session:** supports repository-level MCP settings and the included setup workflow that installs Node 24 dependencies. GitHub's environment comparison says Actions-based sessions are only available on the GitHub website, so this is not the best mobile-continuity route.
+
+Repository MCP settings require administrator access and configured tools may be called autonomously. Keep the six-tool read-only allowlist. No settings have been changed. This is a promising mobile path, not a verified connection yet. It is optional; ChatGPT's connected GitHub tools remain available for continuing Veyra without a computer.
 
 ## Safety boundaries
 
