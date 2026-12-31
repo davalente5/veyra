@@ -72,6 +72,14 @@ Important environment distinction:
 
 Repository MCP settings require administrator access and configured tools may be called autonomously. Keep the six-tool read-only allowlist. No settings have been changed. This is a promising mobile path, not a verified connection yet. It is optional; ChatGPT's connected GitHub tools remain available for continuing Veyra without a computer.
 
+### Personal MCP alternative
+
+GitHub also documents user-specific **personal MCP servers** at `github.com/copilot` → **Customize** → **Add** → **MCP server**. They are available in every cloud sandbox session and do not require changing the Veyra repository's shared MCP settings. GitHub-verified connectors should be preferred when one already covers the required service.
+
+Personal MCP authentication is key-based, not OAuth. Any personal secret must be named with the `COPILOT_MCP_` prefix and referenced by the configuration. Custom HTTP/SSE servers cannot use query parameters in their URL; use request headers instead. Personal MCP servers are automatically present in every cloud session and cannot currently be switched on/off per individual session.
+
+This is only a researched configuration route. Veyra's AdultEmbed server currently runs over stdio; it has no deployed remote HTTP endpoint. Do not create secrets, deploy a service, or configure a personal server yet. First implement and security-review an authenticated transport, choose an approved host, then test a real session's tool listing and a read-only call. Official guide: [GitHub MCP concepts](https://docs.github.com/en/copilot/concepts/customizations/mcp).
+
 ## Safety boundaries
 
 - Keep the AdultEmbed server read-only. It returns catalogue metadata and provider embed fields; it does not download, proxy, rehost, or modify media.
