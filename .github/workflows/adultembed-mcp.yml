@@ -22,8 +22,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: npm
-          cache-dependency-path: integrations/adultembed-mcp/package.json
       - name: Install dependencies
         working-directory: integrations/adultembed-mcp
         run: npm install --ignore-scripts
