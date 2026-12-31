@@ -71,7 +71,34 @@ All six tools declare `readOnlyHint: true`, `destructiveHint: false`, and `idemp
 
 **Mobile eligibility (rechecked 31 December 2026):** GitHub's current Mobile how-to says Copilot in the cloud is enabled by default for all Copilot plans. An older October 28 launch announcement described the launch as paid-plan availability; use the current how-to for present eligibility. Repository exclusions and organization policy can still disable access, so confirm that **New Session** is available in the owner's GitHub Mobile app.
 
-GitHub Mobile starts cloud sessions in a **cloud sandbox** by default. Cloud sandbox sessions can be resumed across mobile and web and support repository-level and personal MCP servers plus GitHub-verified connectors. However, cloud sandboxes do **not** run GitHub Actions setup steps such as `.github/workflows/copilot-setup-steps.yml`. This package's dependency installation and MCP startup have not yet been tested in a cloud sandbox, so the current stdio server must not be described as mobile-connected yet.
+GitHub Mobile starts cloud sessions in a **cloud sandbox** by default. Cloud sandbox sessions can be resumed across mobile and web and support repository-level and personal MCP servers plus GitHub-verified connectors. Cloud sandboxes do **not** run GitHub Actions setup steps such as `.github/workflows/copilot-setup-steps.yml`.
+
+**A possible cloud-sandbox workaround (not yet runtime-verified):** GitHub's repository MCP configuration supports local/stdio servers with a command and arguments. Instead of relying on the Actions-only setup workflow, a local MCP launch command can install this package's dependencies and then start the server. If the MCP process starts with the repository checkout as its working directory and Node.js 24+ is available, this is the candidate configuration to test:
+
+```json
+{
+  "mcpServers": {
+    "adultembed": {
+      "type": "local",
+      "command": "bash",
+      "args": [
+        "-lc",
+        "cd \"$(git rev-parse --show-toplevel)\" && npm install --prefix integrations/adultembed-mcp --ignore-scripts --no-audit --no-fund && npm start --prefix integrations/adultembed-mcp"
+      ],
+      "tools": [
+        "adultembed_search",
+        "adultembed_video",
+        "adultembed_video_status",
+        "adultembed_related",
+        "adultembed_trending",
+        "adultembed_categories"
+      ]
+    }
+  }
+}
+```
+
+This installs the declared dependencies when the MCP server starts, then launches the stdio process. It is a bootstrap candidate, not a verified connection: the sandbox's startup directory, Node.js version, dependency installation, and MCP handshake still need to be checked in a real session. Do not call it connected until the session's MCP startup logs list all six tools and one read-only tool call succeeds.
 
 A **GitHub Actions-based** session supports the repository MCP configuration and the setup workflow that installs Node 24 dependencies. GitHub's current environment comparison says Actions-based sessions are only available on the GitHub website, while cloud sandbox sessions are resumable across mobile and other clients. Choose Actions only when the setup workflow is required and accept that mobile session continuity is limited.
 
