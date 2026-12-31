@@ -52,9 +52,9 @@ export function createServer() {
       query: z.string().trim().max(200).optional(),
       page: z.number().int().min(1).max(1000).optional(),
       per_page: z.number().int().min(1).max(20).optional(),
-      sort: z.string().trim().max(40).optional(),
-      orientation: z.string().trim().max(40).optional(),
-      content_type: z.string().trim().max(40).optional(),
+      sort: z.enum(["newest", "oldest", "popular", "longest", "shortest", "updated"]).optional(),
+      orientation: z.enum(["all", "straight", "gay", "trans", "bi"]).optional(),
+      content_type: z.enum(["scene", "amateur"]).optional(),
       min_duration: z.number().int().min(0).max(86400).optional(),
       max_duration: z.number().int().min(0).max(86400).optional(),
     },
@@ -77,27 +77,36 @@ export function createServer() {
     description: "Retrieve related catalogue entries for a video.",
     inputSchema: {
       video_id: z.number().int().positive(),
-      page: z.number().int().min(1).max(1000).optional(),
-      per_page: z.number().int().min(1).max(20).optional(),
+      limit: z.number().int().min(1).max(20).optional(),
     },
-  }, async ({ video_id, page, per_page }) =>
-    asText(await apiGet(`/videos/${video_id}/related`, { page, per_page })));
+  }, async ({ video_id, limit }) =>
+    asText(await apiGet(`/videos/${video_id}/related`, { limit })));
 
   server.registerTool("adultembed_trending", {
     title: "Get trending AdultEmbed videos",
     description: "Retrieve a bounded page of trending catalogue entries.",
     inputSchema: {
-      page: z.number().int().min(1).max(1000).optional(),
+      period: z.enum(["day", "week", "month"]).optional(),
+      page: z.number().int().min(1).max(50).optional(),
       per_page: z.number().int().min(1).max(20).optional(),
+      query: z.string().trim().max(200).optional(),
+      orientation: z.enum(["all", "straight", "gay", "trans", "bi"]).optional(),
+      content_type: z.enum(["scene", "amateur"]).optional(),
+      min_duration: z.number().int().min(0).max(86400).optional(),
+      max_duration: z.number().int().min(0).max(86400).optional(),
     },
-  }, async ({ page, per_page }) =>
-    asText(await apiGet("/videos/trending", { page, per_page })));
+  }, async (args) => asText(await apiGet("/videos/trending", args)));
 
   server.registerTool("adultembed_categories", {
     title: "List AdultEmbed categories",
     description: "Retrieve the provider's category catalogue.",
-    inputSchema: {},
-  }, async () => asText(await apiGet("/categories")));
+    inputSchema: {
+      query: z.string().trim().max(100).optional(),
+      sort: z.enum(["popular", "name", "newest"]).optional(),
+      page: z.number().int().min(1).max(1000).optional(),
+      per_page: z.number().int().min(1).max(50).optional(),
+    },
+  }, async (args) => asText(await apiGet("/categories", args)));
 
   return server;
 }
