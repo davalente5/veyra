@@ -104,6 +104,14 @@ A **GitHub Actions-based** session supports the repository MCP configuration and
 
 **Important:** GitHub warns that repository-configured MCP tools can be called autonomously without asking for approval. Keep the allowlist restricted to these read-only tools. Copilot cloud agent and code review currently do not support remote OAuth MCP servers in repository settings, so this local stdio design avoids that blocker. No repository MCP setting has been changed by this project update; an administrator must enable it after reviewing the PR.
 
+### GitHub Copilot personal MCP alternative
+
+GitHub's current MCP documentation also describes **personal MCP servers** configured at `github.com/copilot` → **Customize** → **Add** → **MCP server**. They are user-specific and available in every Copilot cloud sandbox session, so they avoid sharing a repository-level MCP configuration with collaborators. GitHub-verified connectors should be checked first because GitHub manages their setup and authentication.
+
+Personal MCP servers support key-based authentication, not OAuth. Personal secrets must use the `COPILOT_MCP_` prefix (for example, `COPILOT_MCP_API_KEY`) and be referenced by the server configuration. Custom HTTP/SSE servers cannot use query parameters in their URL; pass such values as request headers instead. Personal servers are automatically available in every cloud session and cannot currently be toggled per session.
+
+This is a possible alternative configuration surface, **not a working AdultEmbed connection**. The current AdultEmbed package is a private repository package and only exposes stdio; no remote HTTP endpoint has been deployed. Do not create secrets or configure a server until an authenticated host and transport are implemented and reviewed. See [GitHub's MCP concepts and personal-server instructions](https://docs.github.com/en/copilot/concepts/customizations/mcp).
+
 ### Host compatibility notes
 
 - These instructions are for the Copilot CLI and VS Code Copilot agent, not the GitHub website's ordinary code-search/chat box.
