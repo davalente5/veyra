@@ -1,0 +1,39 @@
+name: AdultEmbed MCP checks
+
+on:
+  push:
+    branches: [docs/piwi-ai-handoff]
+    paths:
+      - "integrations/adultembed-mcp/**"
+      - "integrations/adultembed-mcp/README.md"
+      - ".github/workflows/adultembed-mcp.yml"
+      - "docs/ANDROID_ONLY_WORKFLOW.md"
+      - "docs/PIWI_DEEPSEEK_GITHUB_WORKFLOW.md"
+  pull_request:
+    paths:
+      - "integrations/adultembed-mcp/**"
+      - "integrations/adultembed-mcp/README.md"
+      - ".github/workflows/adultembed-mcp.yml"
+      - "docs/ANDROID_ONLY_WORKFLOW.md"
+      - "docs/PIWI_DEEPSEEK_GITHUB_WORKFLOW.md"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install dependencies
+        working-directory: integrations/adultembed-mcp
+        run: npm install --ignore-scripts
+      - name: Run tests
+        working-directory: integrations/adultembed-mcp
+        run: npm test
+      - name: Check server syntax
+        working-directory: integrations/adultembed-mcp
+        run: node --check src/index.js
