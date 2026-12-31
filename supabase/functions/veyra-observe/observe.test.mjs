@@ -21,3 +21,32 @@ test("writes only to the observations table", async () => {
   assert.deepEqual(await r.json(), { recorded: true });
   assert.ok(!urls.some(u => u.includes("listening_events")));
 });
+
+const ok = url => url.includes("/rpc/") ? Response.json(true) : url.includes("stats.fm") ? Response.json(body) : new Response(null, { status: 201 });
+const run = (override, e = env) => handle(req("a".repeat(64)), e, async url => override(url) ?? ok(url));
+
+test("fails closed without configuration", async () => {
+  const r = await handle(req("a".repeat(64)), {}, () => assert.fail("called"));
+  assert.equal(r.status, 500);
+});
+test("reports RPC, stats.fm, insert and timeout failures", async () => {
+  const fail = part => url => url.includes(part) ? new Response("x", { status: 500 }) : null;
+  assert.equal((await run(fail("/rpc/"))).status, 502);
+  assert.equal((await run(fail("stats.fm"))).status, 502);
+  assert.equal((await run(fail("observations"))).status, 502);
+  assert.equal((await run(() => { throw new DOMException("t", "TimeoutError"); })).status, 502);
+  assert.equal((await run(url => url.includes("stats.fm") ? new Response("<html>") : null)).status, 502);
+});
+test("ignores malformed payloads", () => {
+  assert.equal(toRow(null), null);
+  assert.equal(toRow({ item: { ...body.item, date: "yesterday" } }), null);
+  assert.equal(toRow({ item: { ...body.item, track: { name: 5 } } }), null);
+});
+test("repeated polls of one play are each recorded", async () => {
+  const sent = [];
+  const fake = async (url, init) => { if (url.includes("observations")) sent.push(JSON.parse(init.body)); return ok(url); };
+  await handle(req("a".repeat(64)), env, fake);
+  await handle(req("a".repeat(64)), env, fake);
+  assert.equal(sent.length, 2);
+  assert.ok(!("observed_at" in sent[0]));
+});

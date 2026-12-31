@@ -1,6 +1,8 @@
--- Additive only. Rollback: select cron.unschedule('veyra-observe'); then drop the table.
+-- Additive only. One row per poll. Owner reads through server-side (service_role)
+-- code only; no anon/authenticated access and no permissive policy.
 create table if not exists public.veyra_playback_observations (
-  observed_at timestamptz primary key,
+  observed_at timestamptz primary key default clock_timestamp(),
+  played_at timestamptz not null,
   track_id text,
   track_name text not null,
   artist_names text not null,
