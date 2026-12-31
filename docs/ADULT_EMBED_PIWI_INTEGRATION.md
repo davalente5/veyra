@@ -1,11 +1,11 @@
 # AdultEmbed integration research: Piwi, Veyra and Listening Atlas
 
 **Research date:** 31 December 2026  
-**Status:** Documentation verified; no live API response or production integration has been verified.
+**Status:** First-party documentation verified; anonymous AdultEmbed search, video-detail and status requests were successfully tested from the owner's Android Termux on 31 December 2026. No Piwi connection, production integration, browser CORS test or playback test has been verified.
 
 ## Executive decision
 
-AdultEmbed documents a free, anonymous REST API and iframe player. Piwi's free web workspace is described as a separate agent experience with web search, file-writing and sandbox tools; its published API is separately pay-as-you-go. We found no public documentation establishing that Piwi's free web chat can attach an arbitrary third-party MCP server, call an arbitrary REST API on demand, or push to this GitHub repository. Therefore, do not promise a direct Piwi ↔ AdultEmbed connection.
+AdultEmbed documents a free, anonymous REST API and iframe player. Piwi's free web workspace is a separate agent experience. Its separately published API explicitly supports OpenAI-compatible `tools` / `tool_calls`, but is pay-as-you-go and requires a minimum USD 5 top-up. This creates a technically plausible tool-calling route through the paid API, not a free route and not proof that the free web-chat UI supports arbitrary MCP servers or GitHub write access. Do not promise a direct Piwi ↔ AdultEmbed connection through the free chat.
 
 For a zero-cost requirement, the simplest architecture is to have the website/application call AdultEmbed's public API directly. Piwi can help author or review the integration manually using a redacted API specification and sample JSON, but it is not required at runtime. Do not buy Piwi API credits or create an intermediary service merely to fetch AdultEmbed's public data.
 
@@ -71,12 +71,12 @@ Do not create an AdultEmbed key just to read public catalogue data. Do not put a
 
 ## 4. Piwi: what can and cannot be claimed
 
-Piwi's public website describes a free web workspace with an agent, web search, file writing/packaging and an isolated code sandbox. Its public API page separately documents an OpenAI-compatible API using a paid, pay-as-you-go balance. That API is raw model access, not the same thing as the website agent.
+Piwi's public website describes a free web workspace with an agent, web search, file writing/packaging and an isolated code sandbox. Its API page documents an OpenAI-compatible API with standard `tools`, `tool_choice` and `tool_calls`, plus `role: tool` results. The API is raw model access, separately metered and pay-as-you-go; the published minimum top-up is USD 5. This is technically suitable for a custom tool loop if the owner chooses to pay and operate the relay, but it is not the free website agent and should not be purchased under the user's $0 preference.
 
-No verified public Piwi documentation found in this research establishes:
-- a free-web-chat custom MCP-server connection flow;
-- a supported arbitrary external REST connector in the free chat UI;
-- an authenticated GitHub push/PR connection from the free chat UI.
+Current verification distinguishes these capabilities:
+- Piwi's paid API: OpenAI-compatible function/tool calling is explicitly documented.
+- Piwi's free web-chat UI: no verified public documentation establishes a custom remote-MCP connection flow, arbitrary external REST connector, or authenticated GitHub push/PR connection.
+- GitHub MCP: GitHub publishes a hosted remote MCP endpoint, but a client must support remote MCP and the user must authorize it. This does not establish Piwi free-chat compatibility.
 
 Consequently, Piwi should be treated as a manual reviewer/helper unless the user can demonstrate a current first-party connector in their own account. Do not ask for or paste Piwi passwords, session cookies, API keys, or GitHub tokens into prompts.
 
@@ -131,13 +131,24 @@ Verified from published first-party documentation:
 - Piwi's separately priced API and advertised free web workspace.
 - AdultEmbed's age, player-ad and takedown terms.
 
-Not yet verified:
-- A live anonymous API response from this execution environment.
+### Live verification performed from Android Termux (owner-provided terminal output, 31 December 2026)
+
+The owner installed curl 8.24.0 and ran anonymous GET requests from their Android device. The pasted terminal output establishes:
+
+- `GET /api/v1/search?per_page=1`: HTTP/2 200; JSON contained pagination (`page`, `per_page`, `total`, `pages`, `next_page`), result metadata and an `embed` object with `url`, `iframe` and `responsive_iframe` fields. One observed result ID was 7261403.
+- `GET /api/v1/videos/7261403`: HTTP 200; returned structured video metadata and the embed object.
+- `GET /api/v1/videos/7261403/status`: HTTP 200; response was `{"id":7261403,"active":true,"complete":true,"removed_at":null}`.
+- Related-video route: the docs and route are verified, but a successful runtime response has not yet been supplied in the chat.
+
+These are owner-reported live tests, not tests executed by GitHub Actions or independently repeated from this environment. They prove API reachability and JSON responses from that phone at that time, not browser CORS, iframe playback, continued availability, licensing rights, or Piwi connectivity.
+
+Still not verified:
 - Browser CORS from a real Veyra/Atlas deployment origin.
 - A custom MCP or GitHub connector in the user's Piwi free-chat account.
-- Any actual integration, database write, deployment or playback test.
+- Any end-to-end Piwi tool call, public deployment or actual player playback.
+- Related-video runtime response.
 
-Next safe step: perform a one-record live GET against /api/v1/search?per_page=1 from a neutral test client, inspect the returned JSON keys, then build a read-only proof of concept outside Veyra's production schema. Keep it local or on a disposable preview, and do not deploy or publish adult content until jurisdictional compliance and age controls are confirmed.
+Next safe implementation step: create a small, standalone, read-only local proof of concept that wraps AdultEmbed's public v1 routes with bounded inputs and validated JSON outputs. Keep it outside Veyra's production schema and separate from Spotify listening data. Test it locally first; only then decide whether any hosting or Piwi API spend is justified. Do not deploy or publish adult content until jurisdictional compliance and age controls are confirmed.
 
 ## First-party references
 
@@ -146,3 +157,13 @@ Next safe step: perform a one-record live GET against /api/v1/search?per_page=1 
 - https://adultembed.com/terms/
 - https://piwiai.com/
 - https://piwiai.com/api
+
+
+## 9. Piwi API tool-calling example and cost boundary
+
+The official Piwi API page documents `POST https://api.piwiai.com/v1/chat/completions` with a Bearer API key, OpenAI-compatible `tools` definitions, `tool_calls` in assistant responses, and tool-result messages using `role: "tool"` plus `tool_call_id`. The page currently lists Piwi Sibyl 3.5 and Piwi Nova 3.5, token-based billing, and a minimum USD 5 crypto top-up. A custom client could implement the usual loop: send tool schemas, receive a tool call, execute the local AdultEmbed wrapper, append the tool result, and send the conversation back to Piwi. This is a paid API integration and is not the same as attaching an MCP server to the free Piwi website. No Piwi key was requested, created or used.
+
+Official live references checked 31 December 2026:
+- https://piwiai.com/api
+- https://adultembed.com/api/v1/
+- https://adultembed.com/api/docs/
