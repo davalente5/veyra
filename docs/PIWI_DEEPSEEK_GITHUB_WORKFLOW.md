@@ -1,7 +1,7 @@
 # Piwi AI and DeepSeek collaboration with Veyra
 
 **Research checked:** 31 December 2026  
-**Scope:** free Piwi AI website first, DeepSeek Harness/MCP second. No paid Piwi API, no production changes, no deployments.
+**Scope:** free Piwi AI website first, DeepSeek Harness/MCP second. No paid Piwi API, no production changes, no deployments. **Android-only owner:** use [ANDROID_ONLY_WORKFLOW.md](./ANDROID_ONLY_WORKFLOW.md) as the primary guide. The DeepSeek Harness desktop instructions below are research context, not steps for this owner to perform.
 
 ## 1. Piwi AI website: useful work without its paid API
 
