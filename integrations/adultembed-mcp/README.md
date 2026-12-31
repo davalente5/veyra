@@ -121,6 +121,6 @@ Inputs are bounded. Requests time out after 12 seconds by default; override with
 
 Owner-provided Android Termux output on 31 December 2026 confirmed anonymous search, video details, status, and related-video requests. The related request for video ID `7261403` with `limit=2` returned HTTP 200 and two JSON records. This confirms the live endpoint route and parameter used by `adultembed_related`; it does not test the MCP handshake or an agent host.
 
-The Node built-in test suite covers request construction, JSON parsing, HTTP error handling, non-JSON handling, timeout validation, and the exact related-video route/limit query. GitHub Actions verification is now complete for commit `9d86e90d5711e3b0ce4b6e7fc506a21a4bfdd9e1`: push run **#48** and pull-request run **#49** both completed successfully. These runs include the related-route regression test.
+The Node built-in test suite covers request construction, JSON parsing, HTTP error handling, non-JSON handling, timeout validation, and the exact related-video route/limit query. GitHub Actions verification is complete for the current branch head `3431ca4fb97a1a13409f5680e47db767adf02548`: push run **#56** and pull-request run **#57** both completed successfully. Both runs passed dependency installation, all 5 tests, and `node --check src/index.js`.
 
 Still pending: a genuine Android-compatible MCP-host connection, an end-to-end Piwi connection, and any authenticated remote deployment. No repository MCP setting has been changed; an administrator must review and enable it separately.
