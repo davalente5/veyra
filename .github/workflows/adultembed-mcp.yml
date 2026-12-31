@@ -6,10 +6,14 @@ on:
     paths:
       - "integrations/adultembed-mcp/**"
       - ".github/workflows/adultembed-mcp.yml"
+      - "docs/ANDROID_ONLY_WORKFLOW.md"
+      - "docs/PIWI_DEEPSEEK_GITHUB_WORKFLOW.md"
   pull_request:
     paths:
       - "integrations/adultembed-mcp/**"
       - ".github/workflows/adultembed-mcp.yml"
+      - "docs/ANDROID_ONLY_WORKFLOW.md"
+      - "docs/PIWI_DEEPSEEK_GITHUB_WORKFLOW.md"
 
 permissions:
   contents: read
