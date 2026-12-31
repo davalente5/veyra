@@ -1,6 +1,6 @@
 # AdultEmbed read-only MCP server
 
-For the complete Piwi free-website handoff and DeepSeek Harness/GitHub MCP setup, see [PIWI_DEEPSEEK_GITHUB_WORKFLOW.md](../../docs/PIWI_DEEPSEEK_GITHUB_WORKFLOW.md).
+For the Android-only owner workflow, use [ANDROID_ONLY_WORKFLOW.md](../../docs/ANDROID_ONLY_WORKFLOW.md). For the separate Piwi research handoff and wider agent integration notes, see [PIWI_DEEPSEEK_GITHUB_WORKFLOW.md](../../docs/PIWI_DEEPSEEK_GITHUB_WORKFLOW.md).
 
 A standalone Model Context Protocol (MCP) stdio server exposing six bounded, read-only AdultEmbed v1 operations. It does not write to AdultEmbed, Veyra, Spotify, Supabase, or any other account.
 
@@ -77,7 +77,7 @@ All six tools declare `readOnlyHint: true`, `destructiveHint: false`, and `idemp
 
 - These instructions are for the Copilot CLI and VS Code Copilot agent, not the GitHub website's ordinary code-search/chat box.
 - GitHub Copilot cloud agent and code review can launch this stdio server inside GitHub's runner through repository-level MCP settings after the branch is merged. A process running locally on your phone is not reachable from the cloud agent.
-- GitHub documents Linux, macOS, and Windows for Copilot CLI. Android/Termux is not an officially supported platform; a current open Copilot CLI issue reports native runtime incompatibility with Termux. Use a supported computer or a properly authenticated remote MCP host instead. Do not install unofficial patched binaries or expose an unauthenticated server just to bypass this.
+- Android/Termux can run the Node.js server and test suite when Node.js 24+ is available, but this does not by itself provide an MCP client host. Follow [ANDROID_ONLY_WORKFLOW.md](../../docs/ANDROID_ONLY_WORKFLOW.md) for the phone-only route. Do not install unofficial patched Copilot CLI binaries or expose an unauthenticated server to bypass host limitations.
 - A remote MCP deployment is not included here. It needs authenticated access, an approved hosting choice, and a real client-side connection test.
 
 Example generic stdio configuration:
