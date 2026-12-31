@@ -48,6 +48,7 @@ export function createServer() {
   server.registerTool("adultembed_search", {
     title: "Search AdultEmbed",
     description: "Search the AdultEmbed catalogue. Returns metadata and provider embed fields. Adult-only service; use only where lawful and age-appropriate.",
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     inputSchema: {
       query: z.string().trim().max(200).optional(),
       page: z.number().int().min(1).max(1000).optional(),
@@ -63,18 +64,21 @@ export function createServer() {
   server.registerTool("adultembed_video", {
     title: "Get AdultEmbed video details",
     description: "Retrieve metadata and the provider's embed URL for one numeric video ID.",
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     inputSchema: { video_id: z.number().int().positive() },
   }, async ({ video_id }) => asText(await apiGet(`/videos/${video_id}`)));
 
   server.registerTool("adultembed_video_status", {
     title: "Check AdultEmbed video status",
     description: "Check whether a video is active and complete.",
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     inputSchema: { video_id: z.number().int().positive() },
   }, async ({ video_id }) => asText(await apiGet(`/videos/${video_id}/status`)));
 
   server.registerTool("adultembed_related", {
     title: "Find related AdultEmbed videos",
     description: "Retrieve related catalogue entries for a video.",
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     inputSchema: {
       video_id: z.number().int().positive(),
       limit: z.number().int().min(1).max(20).optional(),
@@ -85,6 +89,7 @@ export function createServer() {
   server.registerTool("adultembed_trending", {
     title: "Get trending AdultEmbed videos",
     description: "Retrieve a bounded page of trending catalogue entries.",
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     inputSchema: {
       period: z.enum(["day", "week", "month"]).optional(),
       page: z.number().int().min(1).max(50).optional(),
@@ -100,6 +105,7 @@ export function createServer() {
   server.registerTool("adultembed_categories", {
     title: "List AdultEmbed categories",
     description: "Retrieve the provider's category catalogue.",
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     inputSchema: {
       query: z.string().trim().max(100).optional(),
       sort: z.enum(["popular", "name", "newest"]).optional(),
