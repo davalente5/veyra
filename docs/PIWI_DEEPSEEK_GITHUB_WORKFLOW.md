@@ -146,7 +146,7 @@ Safer initial setup:
 1. Create a fine-grained GitHub token limited to the single davalente5/veyra repository.
 2. Start with read-only permissions: Metadata read, Contents read, Pull requests read, Issues read, Actions read. Do not enable write permissions until read-only connectivity is proven.
 3. Store the token in DeepSeek Harness's credential store, not in a chat message, source file, shell history, or committed YAML.
-4. In Creator mode, ask Plugin Manager to add a Streamable HTTP MCP server named github at https://api.githubcopilot.com/mcp/, using an Authorization Bearer header resolved from a stored credential. Enable only the repos, pull_requests, issues and actions toolsets if supported by the current GitHub MCP server.
+4. In Creator mode, ask Plugin Manager to add a Streamable HTTP MCP server named github at https://api.githubcopilot.com/mcp/, using an Authorization Bearer header resolved from a stored credential. DeepSeek Harness MCP template expansion must be enabled for the credential reference (expandTemplates: true). The official GitHub server accepts a PAT as a Bearer token as well as OAuth. Enable only the repos, pull_requests, issues and actions toolsets if supported by the current GitHub MCP server.
 5. Verify read access to the Veyra repository and PR #24. Do not test writes with a production or main-branch mutation.
 
 After read-only verification, if the owner explicitly wants DeepSeek to create feature branches and pull requests, grant only the minimum additional write permissions required (Contents write, Pull requests write, and Issues write only if it must post issue comments). Keep Actions read-only. Never grant Administration, Secrets, Workflows, or broad organization access for this workflow. A token with write permissions can change repository code, so review each operation and revoke the token when no longer needed.
@@ -158,7 +158,7 @@ Do not paste a real token into the Creator prompt. Ask DeepSeek Harness to refer
 ~~~text
 Configure a GitHub MCP server in this profile named github.
 Use @deepseek-ai/dsh-mcp-client with Streamable HTTP transport and endpoint https://api.githubcopilot.com/mcp/.
-Use an Authorization: Bearer header resolved from a credential already stored in this Harness profile. Do not ask me to paste the secret into chat and do not write the token to a file.
+Use an Authorization: Bearer header resolved from a credential already stored in this Harness profile, with MCP credential template expansion enabled (expandTemplates: true). Do not ask me to paste the secret into chat and do not write the token to a file.
 Enable only repository, pull request, issue and Actions read capabilities. Keep every write operation disabled for this first test.
 Connect, list the available tools, and perform read-only checks on davalente5/veyra and pull request 24.
 Do not merge, push, create a branch, post a comment, alter settings, or modify any repository content.
@@ -197,4 +197,5 @@ If the Creator mode cannot set the credential safely or cannot connect to the en
 - DeepSeek Harness persistent MCP setup: https://deepseek-harness.github.io/deepseek-harness/en/develop/practice/dynamic-cordis
 - Official GitHub MCP server: https://github.com/github/github-mcp-server
 - Official GitHub MCP server configuration: https://github.com/github/github-mcp-server/blob/main/docs/server-configuration.md
+- GitHub remote MCP authentication with OAuth or PAT: https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/extend-copilot-with-tools-and-context/set-up-the-github-mcp-server
 - DeepSeek API pricing: https://api-docs.deepseek.com/quick_start/pricing/
