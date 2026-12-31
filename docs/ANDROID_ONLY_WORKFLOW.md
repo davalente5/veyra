@@ -50,9 +50,15 @@ Use this safe handoff instead:
 5. ChatGPT verifies the patch against the actual repository, applies justified changes on a feature branch, and checks GitHub Actions.
 6. Keep the PR unmerged until the owner reviews and approves it.
 
-## Can DeepSeek connect on Android?
+## Can the free DeepSeek Android app connect to Veyra?
 
-DeepSeek's ordinary chat website does not provide a verified custom MCP configuration flow. DeepSeek Harness has MCP support, but its official documentation does not establish Android/Termux as a supported installation environment. Do not install hypothetical packages such as `deepseek-harness` or `@deep-seek/harness`; they are not verified dependencies for this Node.js MCP server.
+The official DeepSeek Android app is free and its published features include synced chat history, web search, Deep-Think mode, file upload, and text extraction ([official app announcement](https://www.deepseek.com/en/news/deepseek-app/)). Those are useful for reviewing information that you manually share with it.
+
+However, the consumer Android app's published feature set does not include custom MCP servers, GitHub connectors, or access to your ChatGPT-connected Spotify, Make, Supabase, Dropbox, GitHub, Floot, Lovable, Replit, Vercel, or Cloudflare accounts. Treat its **direct live connection to Veyra as 0%**. You can manually paste a handoff, upload selected project files, or share a report, but that is a one-way manual transfer, not an integration or live sync.
+
+DeepSeek Harness is a separate desktop agent product. Its official download page lists macOS, Windows, and Linux desktop builds, while the consumer app is a separate Android download ([DeepSeek downloads](https://www.deepseek.com/en/download/)). Harness has a real MCP client and supports configured stdio and Streamable HTTP servers ([Harness MCP documentation](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/mcp.md)), but that does not add MCP support to the ordinary Android app. The official download page does not offer an Android Harness build.
+
+Do not install hypothetical packages such as `deepseek-harness` or `@deep-seek/harness`; they are not verified dependencies for this Node.js MCP server. Also do not create a DeepSeek API key as a workaround: the API is a separate developer service, not the free consumer-app entitlement, and its Responses API documents function tools while ignoring built-in `mcp` tool types ([API tool compatibility](https://api-docs.deepseek.com/guides/responses_api/)).
 
 ## GitHub Mobile and Copilot MCP: current research
 
