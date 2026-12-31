@@ -34,9 +34,9 @@ Configure your MCP host to launch `node` with the absolute path to `src/index.js
 - `adultembed_search`: search catalogue (max 20 results per call).
 - `adultembed_video`: retrieve one video by numeric ID.
 - `adultembed_video_status`: check active/complete status.
-- `adultembed_related`: retrieve related entries (max 20 per call).
-- `adultembed_trending`: retrieve trending entries (max 20 per call).
-- `adultembed_categories`: retrieve the category catalogue.
+- `adultembed_related`: retrieve related entries using AdultEmbed's `limit` parameter (max 20).
+- `adultembed_trending`: retrieve trending entries with day/week/month period and bounded filters (max 20 per page).
+- `adultembed_categories`: browse categories with bounded pagination and sorting.
 
 Inputs are bounded. Requests time out after 12 seconds by default; override with `ADULT_EMBED_TIMEOUT_MS` (1,000 to 60,000 ms). Optional `ADULT_EMBED_API_KEY` is sent as `X-API-Key`; no key is required for the public v1 endpoints.
 
@@ -52,4 +52,4 @@ Inputs are bounded. Requests time out after 12 seconds by default; override with
 
 Owner-provided Android Termux output on 31 December 2026 confirmed anonymous search, video details, and status requests. The related route has not yet been confirmed by a successful runtime response in this conversation.
 
-A Node built-in test suite now covers request construction, JSON parsing, HTTP error handling, non-JSON handling, and timeout validation. GitHub Actions is configured to run the suite on pushes and pull requests. Runtime installation, CI results, MCP Inspector, remote deployment, and end-to-end Piwi connection remain pending.
+A Node built-in test suite covers request construction, JSON parsing, HTTP error handling, non-JSON handling, and timeout validation. GitHub Actions completed successfully for both the push and pull-request events on commit `65c8f3fcd0cef4f705ef8b77147fa45ef5da8444` (31 December 2026, WAT). The official API documentation has been checked and the related endpoint's `limit` parameter is used. A successful live related-route response, MCP Inspector validation, remote deployment, and end-to-end Piwi connection remain pending.
