@@ -64,7 +64,7 @@ Do not install hypothetical packages such as `deepseek-harness` or `@deep-seek/h
 
 GitHub's official documentation confirms a mobile cloud-agent workflow: in GitHub Mobile, open **New Session**, choose the Veyra repository and branch, and start a cloud session. Cloud sandbox sessions run on GitHub's infrastructure, not on the phone, and can be resumed across mobile and web.
 
-There is a plan-documentation conflict as of 31 December 2026: GitHub's October 28 launch announcement says the new connected Copilot cloud experience is for paid plans, while its current Mobile how-to says Copilot in the cloud is enabled by default for all Copilot plans. Check whether **New Session** appears in the installed app and whether account/organization policy permits it.
+The current GitHub Mobile how-to says Copilot in the cloud is enabled by default for all Copilot plans. An older October 28 launch announcement described the launch as paid-plan availability; for current eligibility, prefer the live how-to, while recognizing that repository exclusions and organization policy can still disable access. Check whether **New Session** appears in the installed app.
 
 Important environment distinction:
 - **Cloud sandbox:** mobile-continuable; supports repository-level and personal MCP servers and GitHub-verified connectors. It does not run GitHub Actions setup steps. This repository's Node dependency installation and stdio MCP startup have not yet been verified in this environment.
