@@ -69,14 +69,19 @@ After this branch is merged, a repository administrator can configure it on GitH
 
 All six tools declare `readOnlyHint: true`, `destructiveHint: false`, and `idempotentHint: true` for MCP clients that inspect tool annotations. The tools still call an external catalogue, so their results must be treated as untrusted external data.
 
-**Plan and environment caveat:** GitHub's newer Copilot in the cloud experience on GitHub.com and GitHub Mobile requires a paid Copilot plan; Copilot Free users continue to have the older Copilot Chat experience. In the newer experience, select a **GitHub Actions-based** environment to use repository-level MCP settings and this setup workflow. Cloud sandbox sessions use personal MCP settings/connectors instead and do not run this repository setup workflow.
+**Mobile and plan caveat (rechecked 31 December 2026):** GitHub's official pages currently disagree on plan eligibility. The October 28 launch announcement says the new connected Copilot cloud experience is for paid plans, while the current GitHub Mobile how-to says Copilot in the cloud is enabled by default for all Copilot plans. Check whether **New Session** is actually available in the owner's GitHub Mobile app and whether organization policy allows it; do not assume either entitlement.
+
+GitHub Mobile starts cloud sessions in a **cloud sandbox** by default. Cloud sandbox sessions can be resumed across mobile and web and support repository-level and personal MCP servers plus GitHub-verified connectors. However, cloud sandboxes do **not** run GitHub Actions setup steps such as `.github/workflows/copilot-setup-steps.yml`. This package's dependency installation and MCP startup have not yet been tested in a cloud sandbox, so the current stdio server must not be described as mobile-connected yet.
+
+A **GitHub Actions-based** session supports the repository MCP configuration and the setup workflow that installs Node 24 dependencies. GitHub's current environment comparison says Actions-based sessions are only available on the GitHub website, while cloud sandbox sessions are resumable across mobile and other clients. Choose Actions only when the setup workflow is required and accept that mobile session continuity is limited.
 
 **Important:** GitHub warns that repository-configured MCP tools can be called autonomously without asking for approval. Keep the allowlist restricted to these read-only tools. Copilot cloud agent and code review currently do not support remote OAuth MCP servers in repository settings, so this local stdio design avoids that blocker. No repository MCP setting has been changed by this project update; an administrator must enable it after reviewing the PR.
 
 ### Host compatibility notes
 
 - These instructions are for the Copilot CLI and VS Code Copilot agent, not the GitHub website's ordinary code-search/chat box.
-- GitHub Copilot cloud agent and code review can launch this stdio server inside GitHub's runner through repository-level MCP settings after the branch is merged. A process running locally on your phone is not reachable from the cloud agent.
+- GitHub Actions-based Copilot sessions can launch this stdio server through repository-level MCP settings. The setup workflow installs Node 24 dependencies in that environment. This route is not the same as a cloud sandbox session.
+- GitHub Mobile cloud sandbox sessions support repository-level and personal MCP settings, but they do not run this repository's Actions setup workflow. The current server's dependency bootstrap in a cloud sandbox remains unverified; do not claim a working mobile MCP connection until a real session lists and calls the tools.
 - Android/Termux can run the Node.js server and test suite when Node.js 24+ is available, but this does not by itself provide an MCP client host. Follow [ANDROID_ONLY_WORKFLOW.md](../../docs/ANDROID_ONLY_WORKFLOW.md) for the phone-only route. Do not install unofficial patched Copilot CLI binaries or expose an unauthenticated server to bypass host limitations.
 - A remote MCP deployment is not included here. It needs authenticated access, an approved hosting choice, and a real client-side connection test.
 
