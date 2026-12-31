@@ -69,6 +69,8 @@ GitHub documents a cloud-based Copilot workflow that can be started and reviewed
 
 ## Verification status
 
-The Veyra repository's GitHub Actions checks for commit `0f23fb8a076e0c39bd9bfbcd3aee408e66767055` completed successfully for both push and pull-request events (runs #32 and #33). Each run completed dependency installation, `npm test`, and `node --check src/index.js`.
+Owner-provided Android Termux output on 31 December 2026 confirmed anonymous search, video details, status, and related-video requests. The related request for video ID `7261403` with `limit=2` returned HTTP 200 and two JSON records. This confirms the live route used by the MCP wrapper.
 
-This confirms the repository CI checks, not a fresh run on the owner's Android phone. The phone-side commands above still need to be run in Termux if local verification is wanted.
+A regression test now checks that the wrapper constructs `/api/v1/videos/7261403/related?limit=2` correctly. GitHub Actions must pass on the new test commit before the update is marked CI-verified. The previously verified commit `f6282e74db5165c7ffab6e8991294e177aea315e` passed push run #40 and pull-request run #41; those runs predate the new test.
+
+No further phone-side API request is needed for this related-route check. An MCP host connection and end-to-end Piwi connection remain unverified. Continue repository work from Android through ChatGPT's connected GitHub tools; no computer is required.
