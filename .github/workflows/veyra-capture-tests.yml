@@ -1,0 +1,89 @@
+name: Veyra capture tests
+
+on:
+  pull_request:
+    paths:
+      - "supabase/functions/veyra-capture/**"
+      - "docs/CAPTURE_POLLER.md"
+      - ".github/workflows/veyra-capture-tests.yml"
+      - "supabase/functions/veyra-spotify-oauth/**"
+      - "supabase/migrations/*spotify_oauth_credentials.sql"
+  push:
+    branches:
+      - "fix/capture-gap-checkpoint"
+      - "fix/gap-recovery-late-plays"
+      - "fix/capture-execution-budget-v3"
+      - "release/capture-v1"
+    paths:
+      - "supabase/functions/veyra-capture/**"
+      - "docs/CAPTURE_POLLER.md"
+      - ".github/workflows/veyra-capture-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  node-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run capture regression tests
+        run: node --test supabase/functions/veyra-capture/capture.test.mjs
+
+  postgrest-rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: veyra_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d veyra_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Load isolated schema and capture lease migration
+        run: |
+          psql "postgres://postgres:postgres@127.0.0.1:5432/veyra_test" -v ON_ERROR_STOP=1 -f supabase/functions/veyra-capture/rehearsal/schema.sql
+          psql "postgres://postgres:postgres@127.0.0.1:5432/veyra_test" -v ON_ERROR_STOP=1 -c "CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN"
+          psql "postgres://postgres:postgres@127.0.0.1:5432/veyra_test" -v ON_ERROR_STOP=1 -f supabase/migrations/20261230152258_capture_lease.sql
+      - name: Start local PostgREST 12.2.8
+        env:
+          PGRST_JWT_SECRET: "local-only-rehearsal-secret-not-for-production-0123456789"
+        run: |
+          docker run -d --name postgrest --network host \
+            -e PGRST_DB_URI="postgres://postgres:postgres@127.0.0.1:5432/veyra_test" \
+            -e PGRST_DB_SCHEMAS=public \
+            -e PGRST_DB_ANON_ROLE=service_role \
+            -e PGRST_JWT_SECRET="$PGRST_JWT_SECRET" \
+            -e PGRST_SERVER_PORT=3000 \
+            postgrest/postgrest:v12.2.8
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3000/ >/dev/null; then exit 0; fi
+            sleep 2
+          done
+          docker logs postgrest
+          exit 1
+      - name: Run real-handler PostgREST rehearsal
+        env:
+          PGRST_URL: http://127.0.0.1:3000
+          PGRST_JWT_SECRET: "local-only-rehearsal-secret-not-for-production-0123456789"
+        run: |
+          SERVICE_JWT="$(node -e 'const crypto = require("node:crypto"); const enc = x => Buffer.from(JSON.stringify(x)).toString("base64url"); const h = enc({alg:"HS256",typ:"JWT"}); const p = enc({role:"service_role",iat:Math.floor(Date.now()/1000),exp:Math.floor(Date.now()/1000)+3600}); const s = crypto.createHmac("sha256",process.env.PGRST_JWT_SECRET).update(h+"."+p).digest("base64url"); process.stdout.write(h+"."+p+"."+s)')"
+          SERVICE_JWT="$SERVICE_JWT" node supabase/functions/veyra-capture/rehearsal/run.mjs

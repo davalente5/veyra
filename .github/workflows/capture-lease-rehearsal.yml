@@ -1,0 +1,53 @@
+name: Capture lease PostgreSQL rehearsal
+
+on:
+  pull_request:
+    branches:
+      - "test/capture-lease-harness"
+      - "integrate/capture-lease"
+    paths:
+      - "supabase/functions/veyra-capture/**"
+      - "supabase/migrations/*_capture_lease.sql"
+      - ".github/workflows/capture-lease-rehearsal.yml"
+  push:
+    branches:
+      - "test/capture-lease-harness"
+
+permissions:
+  contents: read
+
+jobs:
+  lease-rehearsal:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: veyra_lease_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d veyra_lease_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Test isolated lease algorithm
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/veyra_lease_test
+        run: bash supabase/functions/veyra-capture/rehearsal/lease-race.sh
+      - name: Apply the generated migration to a fresh test database
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/veyra_lease_test
+          MIGRATION_DATABASE_URL: postgres://postgres:postgres@localhost:5432/veyra_migration_test
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE veyra_migration_test"
+          psql "$MIGRATION_DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE TABLE public.flowforge_sync_state (state_key text PRIMARY KEY, state_value jsonb NOT NULL DEFAULT '{}'::jsonb, updated_at timestamptz NOT NULL DEFAULT clock_timestamp())"
+          psql "$MIGRATION_DATABASE_URL" -v ON_ERROR_STOP=1 -c "ALTER TABLE public.flowforge_sync_state ENABLE ROW LEVEL SECURITY; GRANT SELECT, INSERT, UPDATE ON public.flowforge_sync_state TO service_role"
+          psql "$MIGRATION_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261230152258_capture_lease.sql
+          DATABASE_URL="$MIGRATION_DATABASE_URL" SKIP_SCHEMA_SETUP=1 PSQL_ROLE=service_role bash supabase/functions/veyra-capture/rehearsal/lease-race.sh
