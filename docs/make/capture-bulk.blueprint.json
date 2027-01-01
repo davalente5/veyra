@@ -1,0 +1,14 @@
+{
+  "name": "Veyra | Live Spotify Capture (bulk) - PROPOSED, not imported or run",
+  "flow": [
+    { "id": 1, "module": "spotify:makeAPICall", "version": 2,
+      "parameters": { "__IMTCONN__": 13068698 },
+      "mapper": { "method": "GET", "url": "/v1/me/player/recently-played",
+                  "qs": [ { "key": "limit", "value": "50" }, { "key": "after", "value": "1798416000000" } ] } },
+    { "id": 2, "module": "supabase:makeAnApiCall", "version": 1,
+      "parameters": { "__IMTCONN__": 13072033 },
+      "mapper": { "method": "POST", "url": "/rest/v1/rpc/ingest_spotify_recently_played",
+                  "body": { "events": "{{sort(1.body.items; \"asc\"; \"played_at\")}}" } } }
+  ],
+  "scheduling": { "type": "indefinitely", "interval": 7200 }
+}
