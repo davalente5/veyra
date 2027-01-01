@@ -1,7 +1,7 @@
 // Supplementary second record from the public ListenBrainz API (free, no key needed to read).
 // Stored apart from listening_events; listens are never merged into the canonical archive.
 const API = "https://api.listenbrainz.org/1/user/Demavid";
-const COUNT = 1000, PAGES = 5, DAYS = 3, MAX_DAYS = 30, TIMEOUT = 10000;
+const COUNT = 1000, PAGES = 5, DAYS = 3, MAX_DAYS = 30, TIMEOUT = 30000;
 
 export function toRows(listens) {
   return listens.flatMap(l => {
