@@ -36,7 +36,9 @@ export async function handle(req, env, fetcher = fetch, now = Date.now) {
 
     // Re-read a rolling window each run, so late (offline) submissions are still picked up.
     const from = Math.floor(now() / 1000) - days * 86400;
-    let max, more = false;
+    // Backfill: when a run hits the page cap it returns next_max_ts; pass it back as max_ts to continue.
+    const start = Math.trunc(Number(input.max_ts));
+    let max = start > 0 ? start : undefined, next = null, more = false;
     const rows = [];
     for (let page = 0; page < PAGES; page++) {
       const res = await call(`${API}/listens?count=${COUNT}${max ? `&max_ts=${max}` : ""}`);
@@ -49,13 +51,14 @@ export async function handle(req, env, fetcher = fetch, now = Date.now) {
       more = listens.length === COUNT && oldest > from;
       if (!more) break;
       max = oldest + 1; // overlap one second; duplicates are ignored on insert
+      if (page === PAGES - 1) next = max;
     }
     if (rows.length) {
       const res = await call(`${api}/veyra_listenbrainz_listens?on_conflict=listened_at,artist_name,track_name`, {
         method: "POST", headers: { ...auth, prefer: "resolution=ignore-duplicates" }, body: JSON.stringify(rows.reverse()) });
       if (!res.ok) return fail(`insert ${res.status}`);
     }
-    return Response.json({ seen: rows.length, more });
+    return Response.json({ seen: rows.length, more, next_max_ts: next });
   } catch {
     return fail("upstream timeout or bad response");
   }

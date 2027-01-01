@@ -11,3 +11,5 @@ recently-played feed, so it shares Spotify's gaps unless a device scrobbler also
 
 Deploy needs owner approval: apply the migration, deploy, then a pg_cron job like `veyra-capture`, `*/15 * * * *`.
 Rollback: `select cron.unschedule('veyra-listenbrainz');` (dropping the table deletes this history).
+
+Backfill: each run reads at most 5000 listens. If the reply has `more: true`, call again with the same `days` and `"max_ts": <next_max_ts>`.
