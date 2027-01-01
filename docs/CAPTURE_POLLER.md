@@ -46,22 +46,28 @@ timestamps with a trailing SQL window; it lowers the risk of loss but does not p
    The website field is optional. Authorise the app with `user-read-recently-played`.
 2. Before OAuth can be enabled, create/verify the owner's Supabase Auth identity and configure
    `SPOTIFY_OWNER_AUTH_USER_ID` to that user UUID and `SPOTIFY_ALLOWED_ACCOUNT_ID` to the approved Spotify
-   account ID. The OAuth function requires both settings and checks the owner JWT through Supabase Auth;
-   it fails closed if either is missing. Do not infer the Spotify ID from a display name.
+   account ID. Configure `SPOTIFY_OAUTH_START_ORIGIN` to the exact HTTPS origin of the authenticated Veyra
+   client. The OAuth function requires all three settings and checks the owner JWT through Supabase Auth;
+   it fails closed if any is missing. Do not infer the Spotify ID from a display name.
 3. Set Edge Function secrets `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `TOKEN_KEY`, and `POLL_SECRET`.
    `TOKEN_KEY` and `POLL_SECRET` should be independently generated random values of at least 32 characters.
    Never put values in chat or git.
-4. Apply the OAuth credential control-plane migration before deploying the updated `veyra-spotify-oauth`
-   and `veyra-capture` functions. OAuth stores owner identity and the expected credential revision with its
+4. Apply `20270101170000_spotify_oauth_control_plane.sql` and
+   `20270101171000_spotify_oauth_refresh_lease.sql` before deploying the updated `veyra-spotify-oauth` and
+   `veyra-capture` functions. OAuth stores owner identity and expected credential revision with its
    one-time state, checks the allowlisted Spotify account, and uses compare-and-swap writes while holding
-   the capture lease. Capture refreshes are also revision-checked. A failed refresh-token persistence marks
-   the previous token for reauthorization rather than blindly retrying it. Keep gateway JWT verification
-   disabled for this function because Spotify's callback cannot supply a Supabase JWT; `/start` validates
-   the owner's bearer token itself. This does not make `/start` anonymous.
-5. Start authorisation from an owner-authenticated Veyra client that sends the Supabase access token as a
-   Bearer header to `/start` and retains the returned browser cookie through Spotify's callback. Do not
-   advertise or use the `/start` URL as an anonymous public link. The callback confirms success without
-   displaying tokens.
+   the capture lease. Refresh-token rotation also validates the current lease inside its RPC and uses
+   revision CAS. A failed refresh-token persistence marks the previous token for reauthorization rather
+   than blindly retrying it. Keep gateway JWT verification disabled for this function because Spotify's
+   callback cannot supply a Supabase JWT; the function verifies the owner's access token itself. This does
+   not make `/start` anonymous.
+5. The authenticated Veyra client must initiate `/start` as a top-level form POST with
+   `Content-Type: application/x-www-form-urlencoded`, the Supabase access token in the `access_token` body
+   field, and an `Origin` exactly matching `SPOTIFY_OAUTH_START_ORIGIN`. The function verifies the token,
+   sets the callback cookie, and redirects the browser to Spotify. Do not use a cross-origin `fetch`, put
+   the token in a URL, or expose `/start` as an anonymous link. No Veyra launch UI/client is included here;
+   do not enable OAuth until an authenticated client implements this contract. The callback confirms
+   success without displaying tokens.
 6. Verify the credential row exists and the Spotify account/scope are correct before enabling scheduled capture.
 7. Enable the `pg_cron` and `pg_net` extensions (not installed as of 2026-12-30, despite older project notes),
    then store the poll secret in Vault and schedule:

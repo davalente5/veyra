@@ -11,10 +11,24 @@ begin
   end if;
   if has_function_privilege(
     'authenticated',
-    'public.veyra_rotate_spotify_refresh_token(bigint,text,jsonb,timestamp with time zone)',
+    'public.veyra_rotate_spotify_refresh_token(uuid,bigint,bigint,text,jsonb,timestamp with time zone)',
     'EXECUTE'
   ) then
     raise exception 'authenticated must not execute refresh-token rotation';
+  end if;
+  if has_function_privilege(
+    'service_role',
+    'public.veyra_rotate_spotify_refresh_token(bigint,text,jsonb,timestamp with time zone)',
+    'EXECUTE'
+  ) then
+    raise exception 'service_role must not execute unfenced refresh-token rotation';
+  end if;
+  if not has_function_privilege(
+    'service_role',
+    'public.veyra_rotate_spotify_refresh_token(uuid,bigint,bigint,text,jsonb,timestamp with time zone)',
+    'EXECUTE'
+  ) then
+    raise exception 'service_role must execute lease-fenced refresh-token rotation';
   end if;
   if has_table_privilege('anon', 'public.veyra_spotify_credentials', 'SELECT')
      or has_table_privilege('authenticated', 'public.veyra_spotify_credentials', 'UPDATE') then
@@ -66,14 +80,24 @@ begin
   end if;
 
   changed := public.veyra_rotate_spotify_refresh_token(
-    1, 'approved-account', '{"iv":"rotated-iv","data":"rotated-data"}'::jsonb, clock_timestamp()
+    '00000000-0000-4000-8000-000000000098', fencing_token, 1, 'approved-account',
+    '{"iv":"invalid-lease-iv","data":"invalid-lease-data"}'::jsonb, clock_timestamp()
+  );
+  if changed is distinct from false then
+    raise exception 'refresh with a different lease owner must fail';
+  end if;
+
+  changed := public.veyra_rotate_spotify_refresh_token(
+    lease_owner, fencing_token, 1, 'approved-account',
+    '{"iv":"rotated-iv","data":"rotated-data"}'::jsonb, clock_timestamp()
   );
   if changed is distinct from true then
     raise exception 'current credential revision should rotate';
   end if;
 
   changed := public.veyra_rotate_spotify_refresh_token(
-    1, 'approved-account', '{"iv":"stale-iv","data":"stale-data"}'::jsonb, clock_timestamp()
+    lease_owner, fencing_token, 1, 'approved-account',
+    '{"iv":"stale-iv","data":"stale-data"}'::jsonb, clock_timestamp()
   );
   if changed is distinct from false then
     raise exception 'stale refresh must not overwrite a newer revision';
@@ -116,6 +140,20 @@ begin
 
   if public.veyra_release_capture_lease('veyra-capture', lease_owner, fencing_token) is distinct from true then
     raise exception 'test lease should release';
+  end if;
+
+  changed := public.veyra_rotate_spotify_refresh_token(
+    lease_owner, fencing_token, 3, 'approved-account',
+    '{"iv":"expired-lease-iv","data":"expired-lease-data"}'::jsonb, clock_timestamp()
+  );
+  if changed is distinct from false then
+    raise exception 'refresh after lease release must not write';
+  end if;
+
+  select credential_revision into current_revision
+    from public.veyra_spotify_credentials where singleton = true;
+  if current_revision is distinct from 3 then
+    raise exception 'expired lease must not change credential revision';
   end if;
 end
 $test$;

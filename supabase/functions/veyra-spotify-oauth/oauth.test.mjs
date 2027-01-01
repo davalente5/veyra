@@ -13,11 +13,20 @@ const env = {
   TOKEN_KEY: "a-secure-test-encryption-key-with-at-least-32-characters",
   SPOTIFY_OWNER_AUTH_USER_ID: ownerId,
   SPOTIFY_ALLOWED_ACCOUNT_ID: allowedSpotifyId,
+  SPOTIFY_OAUTH_START_ORIGIN: "https://veyra.test",
 };
 const json = (body, status = 200) => new Response(body === null ? "" : JSON.stringify(body), { status });
 const startRequest = (token = "owner-token") => new Request(
   "https://functions.test/functions/v1/veyra-spotify-oauth/start",
   { headers: token ? { authorization: `Bearer ${token}` } : {} },
+);
+const formStartRequest = (token, origin = env.SPOTIFY_OAUTH_START_ORIGIN) => new Request(
+  "https://functions.test/functions/v1/veyra-spotify-oauth/start",
+  {
+    method: "POST",
+    headers: { origin, "content-type": "application/x-www-form-urlencoded" },
+    body: token ? new URLSearchParams({ access_token: token }) : "",
+  },
 );
 
 function world() {
@@ -86,6 +95,12 @@ function world() {
     const cookie = response.headers.get("set-cookie")?.split(";")[0];
     return { response, state: redirect.searchParams.get("state"), cookie };
   };
+  w.beginForm = async (accessToken = "owner-token", origin = env.SPOTIFY_OAUTH_START_ORIGIN) => {
+    const response = await handle(formStartRequest(accessToken, origin), env, { fetch: w.fetch, now: () => w.now });
+    const redirect = new URL(response.headers.get("location") ?? "https://invalid.test");
+    const cookie = response.headers.get("set-cookie")?.split(";")[0];
+    return { response, state: redirect.searchParams.get("state"), cookie };
+  };
   w.callback = (state, cookie) => handle(
     new Request(`https://functions.test/functions/v1/veyra-spotify-oauth/callback?code=auth-code&state=${encodeURIComponent(state)}`, {
       headers: { cookie },
@@ -110,6 +125,34 @@ test("OAuth start fails closed until owner and Spotify account allowlists are co
   const missingOwner = { ...env, SPOTIFY_OWNER_AUTH_USER_ID: "" };
   const response = await handle(startRequest(), missingOwner, { fetch: w.fetch });
   assert.equal(response.status, 503);
+  assert.equal(w.states.length, 0);
+
+  const missingOrigin = { ...env, SPOTIFY_OAUTH_START_ORIGIN: "" };
+  const formResponse = await handle(formStartRequest("owner-token"), missingOrigin, { fetch: w.fetch });
+  assert.equal(formResponse.status, 503);
+  assert.equal(w.states.length, 0);
+});
+
+test("top-level form start verifies owner and redirects without CORS or putting the token in the URL", async () => {
+  const w = world();
+  const flow = await w.beginForm();
+  const authorize = new URL(flow.response.headers.get("location"));
+  assert.equal(flow.response.status, 302);
+  assert.equal(authorize.origin, "https://accounts.spotify.com");
+  assert.equal(authorize.searchParams.has("access_token"), false);
+  assert.match(flow.response.headers.get("set-cookie"), /SameSite=Lax/);
+  assert.match(flow.response.headers.get("set-cookie"), /HttpOnly/);
+  assert.equal(flow.response.headers.get("access-control-allow-origin"), null);
+  assert.equal(w.states.length, 1);
+});
+
+test("form start rejects missing, invalid, non-owner, and unapproved-origin requests", async () => {
+  const w = world();
+  assert.equal((await handle(formStartRequest(), env, { fetch: w.fetch })).status, 400);
+  assert.equal((await handle(formStartRequest("invalid-token"), env, { fetch: w.fetch })).status, 401);
+  assert.equal((await handle(formStartRequest("other-token"), env, { fetch: w.fetch })).status, 401);
+  assert.equal((await handle(formStartRequest("owner-token", "https://attacker.test"), env, { fetch: w.fetch })).status, 403);
+  assert.equal(w.calls.filter(call => call === "GET db.test/auth/v1/user").length, 2);
   assert.equal(w.states.length, 0);
 });
 

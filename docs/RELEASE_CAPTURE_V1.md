@@ -17,8 +17,8 @@ One branch from `main` containing the capture stack (#4–#10, #18) and the chec
 
 ## Remaining rollout order
 1. Create the Spotify Developer app and register the exact callback URI in `CAPTURE_POLLER.md`.
-2. Configure `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `TOKEN_KEY`, and `POLL_SECRET`, plus the verified `SPOTIFY_OWNER_AUTH_USER_ID` and `SPOTIFY_ALLOWED_ACCOUNT_ID`.
-3. Apply the OAuth control-plane migration before deploying its updated OAuth and capture functions.
+2. Configure `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `TOKEN_KEY`, and `POLL_SECRET`, plus the verified `SPOTIFY_OWNER_AUTH_USER_ID`, `SPOTIFY_ALLOWED_ACCOUNT_ID`, and exact HTTPS `SPOTIFY_OAUTH_START_ORIGIN`.
+3. Apply both OAuth control-plane migrations before deploying the updated OAuth and capture functions.
 4. Confirm the stored credential belongs to the allowlisted account and verify token refresh with a controlled capture-worker test without exposing token material.
 5. Complete CI for the production-synced source, then deploy only after scheduler readiness and separate approval.
 6. Enable and verify `pg_cron` and `pg_net`, including the effective background-worker timeout, then schedule every 10 minutes.
@@ -45,7 +45,11 @@ capture lease. These source changes are not deployed. The additive migration
 `20270101170000_spotify_oauth_control_plane.sql` and the function updates must be tested and separately
 approved before rollout.
 
-Required function configuration now includes `SPOTIFY_OWNER_AUTH_USER_ID` and
-`SPOTIFY_ALLOWED_ACCOUNT_ID`. Existing deployment/OAuth status above is historical and does not establish
-that these new safeguards or settings are active. An owner-authenticated Veyra client flow is required;
-do not expose `/start` as an anonymous link.
+Required function configuration now includes `SPOTIFY_OWNER_AUTH_USER_ID`,
+`SPOTIFY_ALLOWED_ACCOUNT_ID`, and `SPOTIFY_OAUTH_START_ORIGIN`. Refresh-token rotation is now fenced by
+the capture lease inside the RPC as well as credential-revision CAS. Existing deployment/OAuth status
+above is historical and does not establish that these new safeguards or settings are active. An
+owner-authenticated Veyra client flow is still required: it must submit a top-level form POST to `/start`
+with the access token in the form body and the configured Origin, then let the browser follow the
+Spotify redirect. Do not call `/start` with cross-origin fetch or expose it as an anonymous link. No
+client/launch UI is included in this branch.

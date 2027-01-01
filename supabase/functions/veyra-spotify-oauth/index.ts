@@ -9,6 +9,7 @@ const env = {
   TOKEN_KEY: Deno.env.get("TOKEN_KEY") ?? "",
   SPOTIFY_OWNER_AUTH_USER_ID: Deno.env.get("SPOTIFY_OWNER_AUTH_USER_ID") ?? "",
   SPOTIFY_ALLOWED_ACCOUNT_ID: Deno.env.get("SPOTIFY_ALLOWED_ACCOUNT_ID") ?? "",
+  SPOTIFY_OAUTH_START_ORIGIN: Deno.env.get("SPOTIFY_OAUTH_START_ORIGIN") ?? "",
 };
 
 Deno.serve(async req => {

@@ -9,7 +9,9 @@ on:
       - "supabase/functions/veyra-spotify-oauth/**"
       - "supabase/migrations/*spotify_oauth_credentials.sql"
       - "supabase/migrations/*spotify_oauth_control_plane.sql"
+      - "supabase/migrations/*spotify_oauth_refresh_lease.sql"
       - "supabase/tests/spotify_oauth_control_plane.sql"
+      - "docs/RELEASE_CAPTURE_V1.md"
   push:
     branches:
       - "fix/capture-gap-checkpoint"
@@ -23,7 +25,9 @@ on:
       - ".github/workflows/veyra-capture-tests.yml"
       - "supabase/migrations/*spotify_oauth_credentials.sql"
       - "supabase/migrations/*spotify_oauth_control_plane.sql"
+      - "supabase/migrations/*spotify_oauth_refresh_lease.sql"
       - "supabase/tests/spotify_oauth_control_plane.sql"
+      - "docs/RELEASE_CAPTURE_V1.md"
 
 permissions:
   contents: read
@@ -71,6 +75,7 @@ jobs:
           psql "postgres://postgres:postgres@127.0.0.1:5432/veyra_test" -v ON_ERROR_STOP=1 -f supabase/migrations/20261230152258_capture_lease.sql
           psql "postgres://postgres:postgres@127.0.0.1:5432/veyra_test" -v ON_ERROR_STOP=1 -f supabase/migrations/20261230163250_spotify_oauth_credentials.sql
           psql "postgres://postgres:postgres@127.0.0.1:5432/veyra_test" -v ON_ERROR_STOP=1 -f supabase/migrations/20270101170000_spotify_oauth_control_plane.sql
+          psql "postgres://postgres:postgres@127.0.0.1:5432/veyra_test" -v ON_ERROR_STOP=1 -f supabase/migrations/20270101171000_spotify_oauth_refresh_lease.sql
           psql "postgres://postgres:postgres@127.0.0.1:5432/veyra_test" -v ON_ERROR_STOP=1 -f supabase/tests/spotify_oauth_control_plane.sql
       - name: Start local PostgREST 12.2.8
         env:

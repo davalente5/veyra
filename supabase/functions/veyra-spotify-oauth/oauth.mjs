@@ -3,6 +3,7 @@ const SPOTIFY_TOKEN = "https://accounts.spotify.com/api/token";
 const SPOTIFY_ME = "https://api.spotify.com/v1/me";
 const REDIRECT_URI = "https://vtgulubfqowbbsafpigh.supabase.co/functions/v1/veyra-spotify-oauth/callback";
 const SCOPE = "user-read-recently-played";
+const MAX_START_BODY_BYTES = 16_384;
 const enc = new TextEncoder();
 const b64 = bytes => btoa(String.fromCharCode(...bytes));
 const digest = async value => new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(value)));
@@ -38,9 +39,20 @@ function config(env) {
     "TOKEN_KEY",
     "SPOTIFY_OWNER_AUTH_USER_ID",
     "SPOTIFY_ALLOWED_ACCOUNT_ID",
+    "SPOTIFY_OAUTH_START_ORIGIN",
   ];
   const missing = required.filter(key => !env[key]);
   if (env.TOKEN_KEY && env.TOKEN_KEY.length < 32) missing.push("TOKEN_KEY (at least 32 characters)");
+  if (env.SPOTIFY_OAUTH_START_ORIGIN) {
+    try {
+      const origin = new URL(env.SPOTIFY_OAUTH_START_ORIGIN);
+      if (origin.origin !== env.SPOTIFY_OAUTH_START_ORIGIN ||
+          (origin.protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname)))
+        missing.push("SPOTIFY_OAUTH_START_ORIGIN (HTTPS origin)");
+    } catch {
+      missing.push("SPOTIFY_OAUTH_START_ORIGIN (HTTPS origin)");
+    }
+  }
   if (missing.length) return { missing };
   return {
     missing: [],
@@ -52,6 +64,7 @@ function config(env) {
     tokenKey: env.TOKEN_KEY,
     ownerAuthUserId: env.SPOTIFY_OWNER_AUTH_USER_ID,
     allowedAccountId: env.SPOTIFY_ALLOWED_ACCOUNT_ID,
+    startOrigin: env.SPOTIFY_OAUTH_START_ORIGIN,
   };
 }
 
@@ -84,8 +97,43 @@ async function db(ctx, cfg, path, init = {}) {
   return body;
 }
 
-async function isOwner(ctx, cfg, req) {
-  const authorization = req.headers.get("authorization") ?? "";
+async function readStartAccessToken(req) {
+  const contentType = (req.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+  if (contentType !== "application/x-www-form-urlencoded") return null;
+
+  const contentLength = Number(req.headers.get("content-length"));
+  if (Number.isFinite(contentLength) && contentLength > MAX_START_BODY_BYTES) return null;
+
+  const reader = req.body?.getReader();
+  if (!reader) return null;
+  const chunks = [];
+  let length = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    length += value.byteLength;
+    if (length > MAX_START_BODY_BYTES) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  const fields = new URLSearchParams(new TextDecoder().decode(bytes));
+  const tokens = fields.getAll("access_token");
+  if (tokens.length !== 1 || Array.from(fields.keys()).length !== 1 || !tokens[0] || /\s/.test(tokens[0]))
+    return null;
+  return tokens[0];
+}
+
+async function isOwner(ctx, cfg, req, accessToken) {
+  const authorization = accessToken ? `Bearer ${accessToken}` : req.headers.get("authorization") ?? "";
   const match = /^Bearer ([^\s]+)$/.exec(authorization);
   if (!match) return false;
   const { response, body } = await requestJson(ctx, `${cfg.projectUrl}/auth/v1/user`, {
@@ -123,9 +171,19 @@ export async function handle(req, env, deps = {}) {
     return json({ ok: true, configured: cfg.missing.length === 0 });
 
   if (url.pathname.endsWith("/start")) {
-    if (req.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+    if (req.method !== "GET" && req.method !== "POST")
+      return json({ error: "method_not_allowed" }, 405);
     if (cfg.missing.length) return json({ error: "oauth_not_configured", required: cfg.missing }, 503);
-    if (!(await isOwner(ctx, cfg, req))) return json({ error: "owner_auth_required" }, 401);
+
+    let accessToken;
+    if (req.method === "POST") {
+      if (req.headers.has("authorization") || req.headers.get("origin") !== cfg.startOrigin)
+        return json({ error: "owner_origin_required" }, 403);
+      accessToken = await readStartAccessToken(req);
+      if (!accessToken) return json({ error: "invalid_start_request" }, 400);
+    }
+    if (!(await isOwner(ctx, cfg, req, accessToken)))
+      return json({ error: "owner_auth_required" }, 401);
 
     const credentials = await db(ctx, cfg, "veyra_spotify_credentials?select=spotify_user_id,credential_revision&singleton=eq.true");
     const current = credentials?.[0] ?? null;
