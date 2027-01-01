@@ -22,6 +22,7 @@ export function toRow(body) {
 }
 
 export async function handle(req, env, fetcher = fetch) {
+  if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
   const given = req.headers.get("x-poll-secret") ?? "";
   if (!/^[0-9a-f]{64}$/.test(given)) return new Response("Unauthorized", { status: 401 });
   if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return Response.json({ error: "server not configured" }, { status: 500 });

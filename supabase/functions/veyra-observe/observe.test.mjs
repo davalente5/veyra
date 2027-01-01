@@ -4,7 +4,7 @@ import { handle, toRow } from "./observe.mjs";
 
 const body = { item: { date: "2026-12-31T12:42:10.418Z", isPlaying: true, progressMs: 5, deviceName: "P", track: { name: "S", artists: [{ name: "A" }], externalIds: { spotify: ["x"] } } } };
 const env = { SUPABASE_URL: "https://db", SUPABASE_SERVICE_ROLE_KEY: "k" };
-const req = s => new Request("https://f", { headers: { "x-poll-secret": s } });
+const req = s => new Request("https://f", { method: "POST", headers: { "x-poll-secret": s } });
 
 test("maps a playing item and ignores a paused one", () => {
   assert.equal(toRow(body).track_id, "x");
@@ -49,4 +49,8 @@ test("repeated polls of one play are each recorded", async () => {
   await handle(req("a".repeat(64)), env, fake);
   assert.equal(sent.length, 2);
   assert.ok(!("observed_at" in sent[0]));
+});
+test("rejects non-POST without calling out", async () => {
+  const r = await handle(new Request("https://f"), env, () => assert.fail("called"));
+  assert.equal(r.status, 405);
 });
