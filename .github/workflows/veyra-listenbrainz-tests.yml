@@ -1,0 +1,33 @@
+name: Veyra ListenBrainz tests
+on:
+  pull_request:
+    paths:
+      - "supabase/functions/veyra-listenbrainz/**"
+      - "supabase/migrations/*listenbrainz*.sql"
+      - ".github/workflows/veyra-listenbrainz-tests.yml"
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test supabase/functions/veyra-listenbrainz/collect.test.mjs
+      - name: Apply the migration to an empty database
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 -c "create role anon; create role authenticated; create role service_role"
+          psql -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 -f supabase/migrations/20261231180000_listenbrainz_listens.sql
