@@ -44,15 +44,26 @@ timestamps with a trailing SQL window; it lowers the risk of loss but does not p
 1. Create the Spotify Developer app and register exactly:
    `https://vtgulubfqowbbsafpigh.supabase.co/functions/v1/veyra-spotify-oauth/callback`.
    The website field is optional. Authorise the app with `user-read-recently-played`.
-2. Set Edge Function secrets `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `TOKEN_KEY`, and `POLL_SECRET`.
+2. Before OAuth can be enabled, create/verify the owner's Supabase Auth identity and configure
+   `SPOTIFY_OWNER_AUTH_USER_ID` to that user UUID and `SPOTIFY_ALLOWED_ACCOUNT_ID` to the approved Spotify
+   account ID. The OAuth function requires both settings and checks the owner JWT through Supabase Auth;
+   it fails closed if either is missing. Do not infer the Spotify ID from a display name.
+3. Set Edge Function secrets `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `TOKEN_KEY`, and `POLL_SECRET`.
    `TOKEN_KEY` and `POLL_SECRET` should be independently generated random values of at least 32 characters.
    Never put values in chat or git.
-3. Deploy `veyra-spotify-oauth` and `veyra-capture`. OAuth uses a one-time, browser-cookie-bound state, exchanges the code server-side, verifies the granted scope and Spotify account, and stores the refresh token encrypted with AES-GCM in the restricted credential table. The capture worker reads and rotates that encrypted credential. No refresh token is displayed to the browser or stored in Git.
-4. Start authorisation by opening:
-   `https://vtgulubfqowbbsafpigh.supabase.co/functions/v1/veyra-spotify-oauth/start`.
-   Complete Spotify consent. The callback confirms success without displaying tokens.
-5. Verify the credential row exists and the Spotify account/scope are correct before enabling scheduled capture.
-4. Enable the `pg_cron` and `pg_net` extensions (not installed as of 2026-12-30, despite older project notes),
+4. Apply the OAuth credential control-plane migration before deploying the updated `veyra-spotify-oauth`
+   and `veyra-capture` functions. OAuth stores owner identity and the expected credential revision with its
+   one-time state, checks the allowlisted Spotify account, and uses compare-and-swap writes while holding
+   the capture lease. Capture refreshes are also revision-checked. A failed refresh-token persistence marks
+   the previous token for reauthorization rather than blindly retrying it. Keep gateway JWT verification
+   disabled for this function because Spotify's callback cannot supply a Supabase JWT; `/start` validates
+   the owner's bearer token itself. This does not make `/start` anonymous.
+5. Start authorisation from an owner-authenticated Veyra client that sends the Supabase access token as a
+   Bearer header to `/start` and retains the returned browser cookie through Spotify's callback. Do not
+   advertise or use the `/start` URL as an anonymous public link. The callback confirms success without
+   displaying tokens.
+6. Verify the credential row exists and the Spotify account/scope are correct before enabling scheduled capture.
+7. Enable the `pg_cron` and `pg_net` extensions (not installed as of 2026-12-30, despite older project notes),
    then store the poll secret in Vault and schedule:
 
 ```sql
@@ -78,7 +89,10 @@ A Make alternative is viable only if the caller's runtime can wait at least 145 
 
 ## Rollout and rollback
 Run beside Make for 48 hours and compare runs, then switch off Make live capture.
-Rollback: `select cron.unschedule('veyra-capture');` and re-enable Make.
+Rollback: `select cron.unschedule('veyra-capture');` and re-enable Make. If rolling back the OAuth
+control-plane release, disable OAuth and capture rather than restoring pre-control-plane function code,
+which does not enforce the owner, lease, or credential-revision checks. Keep the additive migration and
+RPCs in place; do not remove them as part of application rollback.
 
 ## Before relying on it
 Run against local PostgREST 12.2.8 and PostgreSQL 17, matching the production major version, but never against real Spotify or FlowForge.
@@ -89,7 +103,7 @@ Load `rehearsal/schema.sql` into an empty local database (never FlowForge), star
 then: `PGRST_URL=http://127.0.0.1:3000 SERVICE_JWT=<local jwt> node supabase/functions/veyra-capture/rehearsal/run.mjs`
 
 ## Tests
-`node --test supabase/functions/veyra-capture/capture.test.mjs` (also passes under `deno test`).
+`node --test supabase/functions/veyra-capture/capture.test.mjs supabase/functions/veyra-spotify-oauth/oauth.test.mjs`.
 
 ## Plays sharing a timestamp
 

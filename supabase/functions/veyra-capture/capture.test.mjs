@@ -10,7 +10,7 @@ const request = (secret = env.POLL_SECRET) => new Request("https://f.test", { me
 
 // In-memory Spotify + PostgREST with the two unique keys the real table has.
 function world() {
-  const w = { events: [], runs: [], state: null, legacyState: null, credential: null, plays: [], clock: T0 + 10 * 3600_000, sleeps: [], calls: [], faults: [], validRefresh: "refresh-1", rotate: false, pageSize: 50, paging: false, lease: null, fencingToken: 0, acquireGate: null, expireAfterRecent: false, expireAfterInsert: false, window: Infinity, recentLatencyMs: 0 };
+  const w = { events: [], runs: [], state: null, legacyState: null, credential: null, plays: [], clock: T0 + 10 * 3600_000, sleeps: [], calls: [], faults: [], validRefresh: "refresh-1", rotate: false, onToken: null, pageSize: 50, paging: false, lease: null, fencingToken: 0, acquireGate: null, expireAfterRecent: false, expireAfterInsert: false, window: Infinity, recentLatencyMs: 0 };
   const json = (body, status = 200, headers) => new Response(body === null ? "" : JSON.stringify(body), { status, headers });
   w.fetch = async (url, init = {}) => {
     const u = new URL(url), method = init.method ?? "GET", table = u.pathname.split("/").pop();
@@ -26,6 +26,7 @@ function world() {
       const sent = new URLSearchParams(init.body).get("refresh_token");
       if (sent !== w.validRefresh) return json({ error: "invalid_grant" }, 400);
       if (w.rotate) w.validRefresh = `refresh-${Number(w.validRefresh.split("-")[1]) + 1}`;
+      if (w.onToken) await w.onToken();
       return json({ access_token: "access", ...(w.rotate && { refresh_token: w.validRefresh }) });
     }
     if (name === "recent") {
@@ -84,12 +85,17 @@ function world() {
       return json(rows);
     }
     if (name === "GET veyra_spotify_credentials") {
-      if (!w.credential) w.credential = { singleton: true, encrypted_refresh_token: await seal(env.TOKEN_KEY, w.validRefresh), spotify_user_id: "test-user", granted_scope: "user-read-recently-played" };
+      if (!w.credential) w.credential = { singleton: true, encrypted_refresh_token: await seal(env.TOKEN_KEY, w.validRefresh), spotify_user_id: "test-user", granted_scope: "user-read-recently-played", credential_revision: 1 };
+      if (!w.credential.credential_revision) w.credential.credential_revision = 1;
       return json([structuredClone(w.credential)]);
     }
-    if (name === "POST veyra_spotify_credentials") {
-      w.credential = structuredClone(body);
-      return json(null, 201);
+    if (name === "POST veyra_rotate_spotify_refresh_token") {
+      if (w.credential.credential_revision !== body.p_expected_revision || w.credential.spotify_user_id !== body.p_spotify_user_id)
+        return json(false);
+      w.credential.encrypted_refresh_token = body.p_encrypted_refresh_token;
+      w.credential.updated_at = body.p_updated_at;
+      w.credential.credential_revision++;
+      return json(true);
     }
     if (name === "POST listening_events") {
       if (body.some(r => r.track_name === "poison")) return json({}, 400);
@@ -312,6 +318,33 @@ test("rotated token survives a failure later in the same run", async () => {
   w.faults.push({ name: "recent", times: 3, status: 503 });
   assert.equal((await w.run()).status, "failed");
   assert.equal((await w.run()).status, "completed");
+});
+
+test("failed refresh-token persistence blocks another use of the stale token", async () => {
+  const w = world();
+  w.rotate = true;
+  w.faults.push({ name: "POST veyra_rotate_spotify_refresh_token", times: 3, status: 503 });
+  assert.equal((await w.run()).metadata.error_code, "reauthorization_required");
+  assert.equal(w.credential.credential_revision, 1);
+  w.calls.length = 0;
+  assert.equal((await w.run()).metadata.error_code, "reauthorization_required");
+  assert.equal(w.calls.includes("token"), false);
+});
+
+test("stale refresh CAS cannot overwrite a concurrent Spotify reconnect", async () => {
+  const w = world();
+  w.rotate = true;
+  w.onToken = async () => {
+    w.credential = {
+      ...w.credential,
+      encrypted_refresh_token: await seal(env.TOKEN_KEY, "new-owner-token"),
+      spotify_user_id: "new-owner",
+      credential_revision: 2,
+    };
+  };
+  assert.equal((await w.run()).metadata.error_code, "reauthorization_required");
+  assert.equal(w.credential.spotify_user_id, "new-owner");
+  assert.equal(w.credential.credential_revision, 2);
 });
 
 test("invalid_grant stops retrying until the owner supplies a new token", async () => {
