@@ -93,10 +93,12 @@ function store(ctx) {
     releaseLease: lease => call("Release capture lease", "rpc/veyra_release_capture_lease", { method: "POST", headers: headers(), body: JSON.stringify({ p_lease_key: RUNNER, p_owner_id: lease.ownerId, p_fencing_token: lease.token }) }, { attempts: 1 }),
     saveState: (value, lease) => call("Save fenced state", "rpc/veyra_commit_capture_state", { method: "POST", headers: headers(), body: JSON.stringify({ p_lease_key: RUNNER, p_owner_id: lease.ownerId, p_fencing_token: lease.token, p_state_key: STATE_KEY, p_state_value: value }) }),
     getSpotifyCredential: () => call("Load Spotify credential", "veyra_spotify_credentials?select=encrypted_refresh_token,spotify_user_id,spotify_display_name,granted_scope,authorized_at,credential_revision&singleton=eq.true"),
-    saveSpotifyCredential: value => call("Save rotated Spotify credential", "rpc/veyra_rotate_spotify_refresh_token", {
+    saveSpotifyCredential: (value, lease) => call("Save rotated Spotify credential", "rpc/veyra_rotate_spotify_refresh_token", {
       method: "POST",
       headers: headers(),
       body: JSON.stringify({
+        p_lease_owner_id: lease.ownerId,
+        p_fencing_token: lease.token,
         p_expected_revision: value.credential_revision,
         p_spotify_user_id: value.spotify_user_id,
         p_encrypted_refresh_token: value.encrypted_refresh_token,
@@ -164,7 +166,7 @@ async function accessToken(ctx, db, state, lease) {
       credential.updated_at = new Date(ctx.now()).toISOString();
       try {
         await renewLease(db, lease);
-        if (await db.saveSpotifyCredential(credential) !== true)
+        if (await db.saveSpotifyCredential(credential, lease) !== true)
           throw new CaptureError("credential_conflict", "Spotify credential changed during token refresh");
       } catch {
         state.needs_reauth = origin;

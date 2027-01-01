@@ -10,7 +10,7 @@ const request = (secret = env.POLL_SECRET) => new Request("https://f.test", { me
 
 // In-memory Spotify + PostgREST with the two unique keys the real table has.
 function world() {
-  const w = { events: [], runs: [], state: null, legacyState: null, credential: null, plays: [], clock: T0 + 10 * 3600_000, sleeps: [], calls: [], faults: [], validRefresh: "refresh-1", rotate: false, onToken: null, pageSize: 50, paging: false, lease: null, fencingToken: 0, acquireGate: null, expireAfterRecent: false, expireAfterInsert: false, window: Infinity, recentLatencyMs: 0 };
+  const w = { events: [], runs: [], state: null, legacyState: null, credential: null, plays: [], clock: T0 + 10 * 3600_000, sleeps: [], calls: [], faults: [], validRefresh: "refresh-1", rotate: false, onToken: null, transferLeaseAfterRenew: false, renewCount: 0, rotationArgs: null, pageSize: 50, paging: false, lease: null, fencingToken: 0, acquireGate: null, expireAfterRecent: false, expireAfterInsert: false, window: Infinity, recentLatencyMs: 0 };
   const json = (body, status = 200, headers) => new Response(body === null ? "" : JSON.stringify(body), { status, headers });
   w.fetch = async (url, init = {}) => {
     const u = new URL(url), method = init.method ?? "GET", table = u.pathname.split("/").pop();
@@ -61,8 +61,14 @@ function world() {
       return json(null);
     }
     if (name === "POST veyra_renew_capture_lease") {
+      w.renewCount++;
       const ok = Boolean(w.lease && w.lease.ownerId === body.p_owner_id && w.lease.token === body.p_fencing_token && w.lease.expiresAt > w.clock);
       if (ok) w.lease.expiresAt = w.clock + body.p_ttl_seconds * 1000;
+      if (ok && w.transferLeaseAfterRenew && w.renewCount === 2) {
+        w.transferLeaseAfterRenew = false;
+        w.fencingToken++;
+        w.lease = { ownerId: "next-owner", token: w.fencingToken, expiresAt: w.clock + body.p_ttl_seconds * 1000 };
+      }
       return json(ok);
     }
     if (name === "POST veyra_commit_capture_state") {
@@ -90,7 +96,9 @@ function world() {
       return json([structuredClone(w.credential)]);
     }
     if (name === "POST veyra_rotate_spotify_refresh_token") {
-      if (w.credential.credential_revision !== body.p_expected_revision || w.credential.spotify_user_id !== body.p_spotify_user_id)
+      w.rotationArgs = structuredClone(body);
+      if (!w.lease || w.lease.ownerId !== body.p_lease_owner_id || w.lease.token !== body.p_fencing_token || w.lease.expiresAt <= w.clock ||
+          w.credential.credential_revision !== body.p_expected_revision || w.credential.spotify_user_id !== body.p_spotify_user_id)
         return json(false);
       w.credential.encrypted_refresh_token = body.p_encrypted_refresh_token;
       w.credential.updated_at = body.p_updated_at;
@@ -345,6 +353,17 @@ test("stale refresh CAS cannot overwrite a concurrent Spotify reconnect", async 
   assert.equal((await w.run()).metadata.error_code, "reauthorization_required");
   assert.equal(w.credential.spotify_user_id, "new-owner");
   assert.equal(w.credential.credential_revision, 2);
+});
+
+test("refresh-token CAS rejects persistence after its lease is transferred", async () => {
+  const w = world();
+  w.rotate = true;
+  w.transferLeaseAfterRenew = true;
+  const result = await w.run();
+  assert.notEqual(result.status, "completed");
+  assert.equal(w.rotationArgs.p_lease_owner_id === w.lease.ownerId, false);
+  assert.equal(w.credential.credential_revision, 1);
+  assert.equal(await open(env.TOKEN_KEY, w.credential.encrypted_refresh_token), "refresh-1");
 });
 
 test("invalid_grant stops retrying until the owner supplies a new token", async () => {
