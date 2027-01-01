@@ -1,0 +1,256 @@
+// Spotify Recently Played -> listening_events.
+// Never updates or deletes a listening row and never fills ms_played.
+export const SOURCE = "spotify_recently_played";
+export const STATE_KEY = "veyra_capture";
+const RUNNER = "veyra-capture";
+const API = "https://api.spotify.com/v1/me/player/recently-played";
+const TOKEN_URL = "https://accounts.spotify.com/api/token";
+const PAGE = 50;
+const MAX_PAGES = 5;
+const ATTEMPTS = 3;
+const SHORT_WAIT_S = 10; // longer Retry-After values are deferred to a later run
+const STALE_MS = 5 * 60_000;
+
+export class CaptureError extends Error {
+  constructor(code, message, extra = {}) { super(message); this.code = code; Object.assign(this, extra); }
+}
+
+const enc = new TextEncoder();
+const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)));
+const unb64 = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+const sha = async text => b64(await crypto.subtle.digest("SHA-256", enc.encode(text)));
+const aesKey = async secret => crypto.subtle.importKey("raw", await crypto.subtle.digest("SHA-256", enc.encode(secret)), "AES-GCM", false, ["encrypt", "decrypt"]);
+export async function seal(secret, text) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  return { iv: b64(iv), data: b64(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await aesKey(secret), enc.encode(text))) };
+}
+export async function open(secret, box) {
+  return new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(box.iv) }, await aesKey(secret), unb64(box.data)));
+}
+async function sameSecret(a, b) {
+  const [x, y] = await Promise.all([sha(a), sha(b)]);
+  let diff = 0;
+  for (let i = 0; i < x.length; i++) diff |= x.charCodeAt(i) ^ y.charCodeAt(i);
+  return diff === 0;
+}
+
+// Retries network errors, timeouts and 5xx. Errors never include response bodies or headers.
+async function request(ctx, label, url, init = {}, { attempts = ATTEMPTS } = {}) {
+  for (let n = 1; ; n++) {
+    let res;
+    try {
+      res = await ctx.fetch(url, { ...init, signal: AbortSignal.timeout(ctx.timeoutMs) });
+      const text = await res.text();
+      let body = null;
+      try { body = text ? JSON.parse(text) : null; } catch { if (res.ok) throw new CaptureError("bad_response", `${label}: invalid JSON`); }
+      if (res.ok) return body;
+      if (res.status === 429) {
+        const wait = Number(res.headers.get("retry-after")) || 60;
+        const quota = body?.reason === "QUOTA_EXCEEDED" || body?.error?.reason === "QUOTA_EXCEEDED";
+        if (!quota && wait <= SHORT_WAIT_S && n < attempts) { await ctx.sleep(wait * 1000); continue; }
+        throw new CaptureError(quota ? "quota_exceeded" : "rate_limited", `${label}: HTTP 429`, { retryAfter: wait });
+      }
+      if (res.status >= 500 && n < attempts) { await ctx.sleep(500 * 2 ** n); continue; }
+      const oauth = ["invalid_grant", "invalid_client"].includes(body?.error) ? body.error : null;
+      throw new CaptureError(oauth ?? `http_${res.status}`, `${label}: HTTP ${res.status}${oauth ? ` ${oauth}` : ""}`, { status: res.status });
+    } catch (e) {
+      if (e instanceof CaptureError) throw e;
+      if (n >= attempts) throw new CaptureError("network", `${label}: network error or timeout`);
+      await ctx.sleep(500 * 2 ** n);
+    }
+  }
+}
+
+function store(ctx) {
+  const rest = `${ctx.env.SUPABASE_URL}/rest/v1`;
+  const key = ctx.env.SUPABASE_SERVICE_ROLE_KEY;
+  const headers = prefer => ({ apikey: key, authorization: `Bearer ${key}`, "content-type": "application/json", ...(prefer && { prefer }) });
+  const call = (label, path, init, opts) => request(ctx, label, `${rest}/${path}`, init, opts);
+  return {
+    get: (label, path) => call(label, path, { headers: headers() }),
+    insertEvents: rows => call("Insert", "listening_events?on_conflict=event_key", { method: "POST", headers: headers("resolution=ignore-duplicates,return=representation"), body: JSON.stringify(rows) }),
+    saveState: value => call("Save state", "flowforge_sync_state?on_conflict=state_key", { method: "POST", headers: headers("resolution=merge-duplicates,return=minimal"), body: JSON.stringify({ state_key: STATE_KEY, state_value: value, updated_at: new Date(ctx.now()).toISOString() }) }),
+    // Not retried: a lost response would create a second run row.
+    startRun: row => call("Start run", "flowforge_sync_runs", { method: "POST", headers: headers("return=representation"), body: JSON.stringify(row) }, { attempts: 1 }),
+    patchRuns: (filter, patch) => call("Update run", `flowforge_sync_runs?source=eq.${SOURCE}&metadata->>runner=eq.${RUNNER}&${filter}`, { method: "PATCH", headers: headers("return=minimal"), body: JSON.stringify(patch) }),
+  };
+}
+
+export function normalise(items) {
+  const rows = new Map();
+  let invalid = 0, unsupported = 0;
+  for (const item of items) {
+    const t = item?.track;
+    const at = Date.parse(item?.played_at);
+    if (!t?.uri || Number.isNaN(at)) { invalid++; continue; }
+    if ((t.type && t.type !== "track") || !/^spotify:(track|local):/.test(t.uri)) { unsupported++; continue; }
+    const playedAt = new Date(at).toISOString(); // same form as the keys Make stored
+    const key = `${playedAt}|${t.uri}`;
+    rows.set(key, {
+      event_key: key, dedupe_key: key, played_at: playedAt, source: SOURCE,
+      track_uri: t.uri, track_name: t.name ?? null, album_name: t.album?.name ?? null,
+      artist_name: (t.artists ?? []).map(a => a.name).join(", ") || null,
+      // Catalogue length, not listening time.
+      raw_event: { captured_by: RUNNER, track_duration_ms: t.duration_ms ?? null, context_uri: item.context?.uri ?? null },
+    });
+  }
+  return { rows: [...rows.values()].sort((a, b) => a.played_at.localeCompare(b.played_at)), invalid, unsupported };
+}
+
+async function accessToken(ctx, db, state) {
+  const { env } = ctx;
+  const origin = await sha(env.SPOTIFY_REFRESH_TOKEN); // a new secret means the owner re-authorised
+  const rotated = state.token?.origin === origin;
+  const refresh = rotated ? await open(env.TOKEN_KEY, state.token) : env.SPOTIFY_REFRESH_TOKEN;
+  if (state.needs_reauth === origin) throw new CaptureError("invalid_grant", "Spotify re-authorisation required: set a new SPOTIFY_REFRESH_TOKEN");
+  try {
+    const out = await request(ctx, "Spotify token", TOKEN_URL, {
+      method: "POST",
+      headers: { authorization: "Basic " + btoa(`${env.SPOTIFY_CLIENT_ID}:${env.SPOTIFY_CLIENT_SECRET}`), "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refresh }).toString(),
+    });
+    if (!out?.access_token) throw new CaptureError("bad_response", "Spotify token: no access token");
+    delete state.needs_reauth;
+    if (out.refresh_token && out.refresh_token !== refresh) {
+      // The old token may already be dead, so persist the new one before doing anything else.
+      state.token = { origin, ...(await seal(env.TOKEN_KEY, out.refresh_token)) };
+      await db.saveState(state);
+    }
+    return out.access_token;
+  } catch (e) {
+    if (e.code === "invalid_grant") state.needs_reauth = origin;
+    throw e;
+  }
+}
+
+async function fetchRecent(ctx, db, state) {
+  let token = await accessToken(ctx, db, state);
+  let refreshed = false;
+  const items = [];
+  const since = state.cursor ? Date.parse(state.cursor) : null;
+  let url = `${API}?limit=${PAGE}`, pages = 0;
+  while (url && pages < MAX_PAGES) {
+    let data;
+    try {
+      data = await request(ctx, "Spotify recently-played", url, { headers: { authorization: `Bearer ${token}` } });
+    } catch (e) {
+      if (e.status !== 401 || refreshed) throw e;
+      refreshed = true;
+      token = await accessToken(ctx, db, state);
+      continue;
+    }
+    pages++;
+    const page = data?.items ?? [];
+    items.push(...page);
+    const oldest = Math.min(...page.map(i => Date.parse(i.played_at)).filter(n => !Number.isNaN(n)));
+    if (!page.length || since === null || oldest <= since) break;
+    url = typeof data.next === "string" && data.next.startsWith(API) ? data.next : null;
+  }
+  return { items, pages };
+}
+
+async function capture(ctx, db, state, m) {
+  const { items, pages } = await fetchRecent(ctx, db, state);
+  m.fetched = items.length;
+  m.pages = pages;
+  const { rows, invalid, unsupported } = normalise(items);
+  m.invalid = invalid;
+  m.unsupported = unsupported;
+  m.duplicate = items.length - invalid - unsupported - rows.length;
+  const times = items.map(i => Date.parse(i.played_at)).filter(n => !Number.isNaN(n));
+  if (times.length) {
+    m.oldest = new Date(Math.min(...times)).toISOString();
+    m.newest = new Date(Math.max(...times)).toISOString();
+  }
+  // Spotify serves about 50 plays in total; if none reaches back to the last run, plays may be lost.
+  if (state.cursor && items.length >= PAGE && Date.parse(m.oldest) > Date.parse(state.cursor)) {
+    m.gap = { after: state.cursor, before: m.oldest };
+  }
+  if (!rows.length) { // every item was deliberately skipped, so move past them
+    if (m.newest) state.cursor = m.newest;
+    return;
+  }
+
+  // The imported history covers its whole range under other keys.
+  const last = await db.get("History cutoff", `listening_events?select=played_at&source=eq.spotify_extended_history&order=played_at.desc&limit=1`);
+  const cutoff = last?.[0] ? Date.parse(last[0].played_at) : 0;
+  const recent = rows.filter(r => Date.parse(r.played_at) > cutoff);
+  m.before_cutoff = rows.length - recent.length;
+  if (!recent.length) { state.cursor = m.newest; return; }
+
+  // Match on instant + track, because Make and the backfill RPC may format the same time differently.
+  const range = `played_at=gte.${encodeURIComponent(recent[0].played_at)}&played_at=lte.${encodeURIComponent(recent.at(-1).played_at)}`;
+  const stored = await db.get("Existing plays", `listening_events?select=played_at,track_uri&source=eq.${SOURCE}&${range}&limit=1000`);
+  const seen = new Set((stored ?? []).map(r => `${Date.parse(r.played_at)}|${r.track_uri}`));
+  const fresh = recent.filter(r => !seen.has(`${Date.parse(r.played_at)}|${r.track_uri}`));
+  m.duplicate += recent.length - fresh.length;
+
+  if (fresh.length) {
+    try {
+      const done = await db.insertEvents(fresh);
+      m.inserted = done.length;
+      m.duplicate += fresh.length - done.length;
+    } catch (e) {
+      if (!(e.status >= 400 && e.status < 500)) throw e;
+      for (const row of fresh) { // isolate the bad row instead of losing the batch
+        try {
+          const done = await db.insertEvents([row]);
+          m.inserted += done.length;
+          m.duplicate += 1 - done.length;
+        } catch (rowError) {
+          if (rowError.status === 409) m.duplicate++;
+          else m.failed++;
+        }
+      }
+    }
+  }
+  if (m.failed) throw new CaptureError("insert_failed", `${m.failed} row(s) rejected by the database`);
+  state.cursor = m.newest; // only after everything is stored
+}
+
+export async function handle(req, env, deps = {}) {
+  const ctx = { env, fetch: deps.fetch ?? fetch, now: deps.now ?? Date.now, sleep: deps.sleep ?? (ms => new Promise(r => setTimeout(r, ms))), timeoutMs: deps.timeoutMs ?? 10_000 };
+  if (req.method !== "POST") return new Response("Use POST", { status: 405 });
+  if (!env.POLL_SECRET || !(await sameSecret(req.headers.get("x-poll-secret") ?? "", env.POLL_SECRET)))
+    return new Response("Unauthorized", { status: 401 });
+  const missing = ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", "SPOTIFY_REFRESH_TOKEN", "TOKEN_KEY"].filter(k => !env[k]);
+  if (missing.length) return Response.json({ error: "missing configuration", missing }, { status: 500 });
+
+  const db = store(ctx);
+  const iso = ms => new Date(ms).toISOString();
+  const started = ctx.now();
+  const m = { fetched: 0, inserted: 0, duplicate: 0, failed: 0, invalid: 0, unsupported: 0, before_cutoff: 0, pages: 0 };
+  try {
+    const state = (await db.get("Load state", `flowforge_sync_state?select=state_value&state_key=eq.${STATE_KEY}`))?.[0]?.state_value ?? {};
+    // A run still "running" after five minutes was killed mid-way. The cursor did not move, so this run recovers it.
+    await db.patchRuns(`status=eq.running&started_at=lt.${encodeURIComponent(iso(started - STALE_MS))}`, { status: "failed", finished_at: iso(started), error_message: "interrupted" });
+    const active = await db.get("Active runs", `flowforge_sync_runs?select=id&source=eq.${SOURCE}&status=eq.running&metadata->>runner=eq.${RUNNER}&limit=1`);
+    if (active?.length) return Response.json({ status: "skipped", reason: "run_in_progress" });
+    if (state.blocked_until && Date.parse(state.blocked_until) > started) return Response.json({ status: "skipped", reason: "rate_limited", until: state.blocked_until });
+
+    const [run] = await db.startRun({ source: SOURCE, status: "running", started_at: iso(started), metadata: { runner: RUNNER } });
+    let status = "completed", error = null, code = null;
+    try {
+      await capture(ctx, db, state, m);
+      delete state.blocked_until;
+    } catch (e) {
+      status = "failed";
+      code = e instanceof CaptureError ? e.code : "internal";
+      error = e instanceof CaptureError ? e.message : "internal error";
+      if (e.retryAfter) state.blocked_until = iso(ctx.now() + e.retryAfter * 1000);
+    }
+    if (status === "completed") state.last_success = iso(ctx.now());
+    await db.saveState(state);
+    const { fetched, inserted, duplicate, oldest, newest, ...rest } = m;
+    const result = {
+      status, finished_at: iso(ctx.now()), fetched_count: fetched, inserted_count: inserted, duplicate_count: duplicate,
+      oldest_played_at: oldest ?? null, newest_played_at: newest ?? null, error_message: error,
+      metadata: { runner: RUNNER, error_code: code, skipped: rest.invalid + rest.unsupported + rest.before_cutoff, possible_gap: Boolean(rest.gap), ...rest },
+    };
+    await db.patchRuns(`id=eq.${run.id}`, result);
+    return Response.json(result, { status: status === "completed" ? 200 : 502 });
+  } catch (e) {
+    console.error("veyra-capture:", e instanceof CaptureError ? e.message : "internal error");
+    return Response.json({ status: "failed", error: "storage unavailable" }, { status: 502 });
+  }
+}

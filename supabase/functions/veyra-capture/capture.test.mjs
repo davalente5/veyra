@@ -1,0 +1,271 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { handle, normalise, seal, open } from "./capture.mjs";
+
+const env = { POLL_SECRET: "poll-s3cret", SUPABASE_URL: "https://db.test", SUPABASE_SERVICE_ROLE_KEY: "service-s3cret", SPOTIFY_CLIENT_ID: "cid", SPOTIFY_CLIENT_SECRET: "client-s3cret", SPOTIFY_REFRESH_TOKEN: "refresh-1", TOKEN_KEY: "token-key" };
+const T0 = Date.parse("2026-12-29T00:00:00.801Z");
+const item = n => ({ played_at: new Date(T0 + n * 60_000).toISOString(), context: null, track: { type: "track", uri: `spotify:track:${n}`, name: `t${n}`, duration_ms: 200000, album: { name: "a" }, artists: [{ name: "A" }, { name: "B" }] } });
+const range = (a, b) => Array.from({ length: b - a }, (_, i) => item(a + i));
+const request = (secret = env.POLL_SECRET) => new Request("https://f.test", { method: "POST", headers: { "x-poll-secret": secret } });
+
+// In-memory Spotify + PostgREST with the two unique keys the real table has.
+function world() {
+  const w = { events: [], runs: [], state: null, plays: [], clock: T0 + 10 * 3600_000, sleeps: [], calls: [], faults: [], validRefresh: "refresh-1", rotate: false, pageSize: 50, paging: false };
+  const json = (body, status = 200, headers) => new Response(body === null ? "" : JSON.stringify(body), { status, headers });
+  w.fetch = async (url, init = {}) => {
+    const u = new URL(url), method = init.method ?? "GET", table = u.pathname.split("/").pop();
+    const name = u.host === "accounts.spotify.com" ? "token" : u.host === "api.spotify.com" ? "recent" : `${method} ${table}`;
+    w.calls.push(name);
+    const fault = w.faults.find(f => f.name === name && f.times > 0);
+    if (fault) {
+      fault.times--;
+      if (fault.throw) throw new Error("socket refresh-1 service-s3cret");
+      return json(fault.body ?? { error: "x", detail: "leaky-body" }, fault.status, fault.headers);
+    }
+    if (name === "token") {
+      const sent = new URLSearchParams(init.body).get("refresh_token");
+      if (sent !== w.validRefresh) return json({ error: "invalid_grant" }, 400);
+      if (w.rotate) w.validRefresh = `refresh-${Number(w.validRefresh.split("-")[1]) + 1}`;
+      return json({ access_token: "access", ...(w.rotate && { refresh_token: w.validRefresh }) });
+    }
+    if (name === "recent") {
+      const before = Number(u.searchParams.get("before") ?? Infinity);
+      const all = [...w.plays].sort((a, b) => Date.parse(b.played_at) - Date.parse(a.played_at)).filter(p => !(Date.parse(p.played_at) >= before));
+      const page = all.slice(0, w.pageSize);
+      const next = w.paging && all.length > page.length ? `https://api.spotify.com/v1/me/player/recently-played?limit=50&before=${Date.parse(page.at(-1).played_at)}` : null;
+      return json({ items: page, next });
+    }
+    const body = init.body ? JSON.parse(init.body) : null;
+    const q = u.searchParams;
+    if (name === "GET listening_events") {
+      let rows = w.events.filter(e => e.source === q.get("source").slice(3));
+      for (const c of q.getAll("played_at")) {
+        const t = Date.parse(c.slice(4));
+        rows = rows.filter(r => c.startsWith("gte.") ? Date.parse(r.played_at) >= t : Date.parse(r.played_at) <= t);
+      }
+      if (q.get("order") === "played_at.desc") rows = [...rows].sort((a, b) => Date.parse(b.played_at) - Date.parse(a.played_at)).slice(0, 1);
+      return json(rows);
+    }
+    if (name === "POST listening_events") {
+      if (body.some(r => r.track_name === "poison")) return json({}, 400);
+      const added = [];
+      for (const r of body) {
+        if (w.events.some(e => e.event_key === r.event_key)) continue;
+        if (w.events.some(e => e.dedupe_key === r.dedupe_key)) return json({}, 409);
+        w.events.push(r); added.push(r);
+      }
+      return json(added, 201);
+    }
+    if (name === "GET flowforge_sync_state") return json(w.state ? [{ state_value: structuredClone(w.state) }] : []);
+    if (name === "POST flowforge_sync_state") { w.state = structuredClone(body.state_value); return json(null, 201); }
+    if (name === "GET flowforge_sync_runs") return json(w.runs.filter(r => r.status === "running"));
+    if (name === "POST flowforge_sync_runs") { const row = { id: w.runs.length + 1, ...body }; w.runs.push(row); return json([row], 201); }
+    if (name === "PATCH flowforge_sync_runs") {
+      for (const r of w.runs) {
+        if (q.has("id") && String(r.id) !== q.get("id").slice(3)) continue;
+        if (q.has("status") && r.status !== q.get("status").slice(3)) continue;
+        if (q.has("started_at") && !(Date.parse(r.started_at) < Date.parse(q.get("started_at").slice(3)))) continue;
+        Object.assign(r, body);
+      }
+      return json(null, 200);
+    }
+    throw new Error(`unhandled ${name}`);
+  };
+  w.run = async (overrides = {}) => {
+    w.clock += 600_000;
+    const res = await handle(request(), { ...env, ...overrides }, { fetch: w.fetch, now: () => w.clock, sleep: async ms => { w.sleeps.push(ms); } });
+    return { code: res.status, ...(await res.json()) };
+  };
+  return w;
+}
+
+test("key matches what Make stored; ms_played is never set", () => {
+  const { rows } = normalise([{ played_at: "2026-12-29T18:06:26.801Z", track: { uri: "spotify:track:x", artists: [] } }]);
+  assert.equal(rows[0].event_key, "2026-12-29T18:06:26.801Z|spotify:track:x");
+  assert.equal("ms_played" in rows[0], false);
+});
+
+test("episodes and broken items are counted as skipped", async () => {
+  const w = world();
+  w.plays = [item(1), { played_at: item(2).played_at, track: { type: "episode", uri: "spotify:episode:e" } }, { played_at: "bad", track: { uri: "spotify:track:z" } }];
+  const r = await w.run();
+  assert.deepEqual([r.fetched_count, r.inserted_count, r.metadata.unsupported, r.metadata.invalid, r.metadata.skipped], [3, 1, 1, 1, 2]);
+});
+
+test("rejects a bad secret or missing configuration without outbound calls", async () => {
+  const w = world();
+  for (const secret of ["", "nope"]) assert.equal((await handle(request(secret), env, { fetch: w.fetch })).status, 401);
+  assert.equal((await handle(request(), { ...env, TOKEN_KEY: "" }, { fetch: w.fetch })).status, 500);
+  assert.equal(w.calls.length, 0);
+});
+
+test("overlapping runs are idempotent", async () => {
+  const w = world();
+  w.plays = range(0, 20);
+  assert.equal((await w.run()).inserted_count, 20);
+  w.plays = range(0, 25);
+  const r = await w.run();
+  assert.deepEqual([r.fetched_count, r.inserted_count, r.duplicate_count, w.events.length], [25, 5, 20, 25]);
+});
+
+test("a play stored earlier under another time format is not doubled", async () => {
+  const w = world();
+  const p = item(5);
+  const other = p.played_at.replace(".801Z", ".801+00:00");
+  w.events.push({ event_key: `${other}|${p.track.uri}`, dedupe_key: `${other}|${p.track.uri}`, played_at: other, track_uri: p.track.uri, source: "spotify_recently_played" });
+  w.plays = [p];
+  const r = await w.run();
+  assert.deepEqual([r.inserted_count, r.duplicate_count, w.events.length], [0, 1, 1]);
+});
+
+test("plays covered by the imported history are skipped", async () => {
+  const w = world();
+  w.events.push({ event_key: "archive:1", played_at: item(2).played_at, source: "spotify_extended_history" });
+  w.plays = range(0, 5);
+  const r = await w.run();
+  assert.deepEqual([r.inserted_count, r.metadata.before_cutoff], [2, 3]);
+});
+
+test("follows next pages back to the cursor", async () => {
+  const w = world();
+  w.plays = range(0, 10); await w.run();
+  w.pageSize = 20; w.paging = true; w.plays = range(0, 80);
+  const r = await w.run();
+  assert.deepEqual([r.metadata.pages, r.inserted_count, r.metadata.possible_gap], [4, 70, false]);
+});
+
+test("reports a gap when Spotify cannot reach back to the cursor", async () => {
+  const w = world();
+  w.plays = range(0, 10); await w.run();
+  w.plays = range(0, 90); // only the newest 50 are served
+  const r = await w.run();
+  assert.equal(r.inserted_count, 50);
+  assert.deepEqual(r.metadata.gap, { after: item(9).played_at, before: item(40).played_at });
+});
+
+test("a run killed after inserting is marked interrupted and recovered without duplicates", async () => {
+  const w = world();
+  w.plays = range(0, 5); await w.run();
+  const cursor = w.state.cursor;
+  w.plays = range(0, 8);
+  w.events.push(...normalise([item(5)]).rows); // inserted, then the worker died
+  w.runs.push({ id: 99, source: "spotify_recently_played", status: "running", started_at: new Date(w.clock).toISOString(), metadata: { runner: "veyra-capture" } });
+  assert.equal(w.state.cursor, cursor);
+  const r = await w.run();
+  assert.deepEqual([r.inserted_count, w.events.length, w.runs.find(x => x.id === 99).error_message], [2, 8, "interrupted"]);
+});
+
+test("does not overlap a run that is still active", async () => {
+  const w = world();
+  w.runs.push({ id: 1, status: "running", started_at: new Date(w.clock + 600_000).toISOString() });
+  assert.equal((await w.run()).reason, "run_in_progress");
+  assert.ok(!w.calls.includes("token"));
+});
+
+test("stores a rotated refresh token encrypted and uses it next time", async () => {
+  const w = world();
+  w.rotate = true; w.plays = range(0, 3);
+  assert.equal((await w.run()).status, "completed");
+  assert.equal((await w.run()).status, "completed");
+  assert.equal((await w.run()).status, "completed");
+  assert.doesNotMatch(JSON.stringify(w.state), /refresh-/);
+  assert.equal(await open(env.TOKEN_KEY, w.state.token), "refresh-4");
+});
+
+test("rotated token survives a failure later in the same run", async () => {
+  const w = world();
+  w.rotate = true; w.plays = range(0, 3);
+  w.faults.push({ name: "recent", times: 3, status: 503 });
+  assert.equal((await w.run()).status, "failed");
+  assert.equal((await w.run()).status, "completed");
+});
+
+test("invalid_grant stops retrying until the owner supplies a new token", async () => {
+  const w = world();
+  w.validRefresh = "refresh-9"; w.plays = range(0, 2);
+  assert.equal((await w.run()).metadata.error_code, "invalid_grant");
+  w.calls.length = 0;
+  assert.equal((await w.run()).metadata.error_code, "invalid_grant");
+  assert.ok(!w.calls.includes("token"));
+  assert.equal((await w.run({ SPOTIFY_REFRESH_TOKEN: "refresh-9" })).inserted_count, 2);
+});
+
+test("a new secret overrides a stored rotated token", async () => {
+  const w = world();
+  w.state = { token: { origin: "old", ...(await seal(env.TOKEN_KEY, "refresh-0")) } };
+  w.plays = range(0, 1);
+  assert.equal((await w.run()).status, "completed");
+});
+
+test("401 refreshes once, then fails", async () => {
+  const w = world();
+  w.plays = range(0, 2);
+  w.faults.push({ name: "recent", times: 1, status: 401 });
+  assert.equal((await w.run()).status, "completed");
+  w.faults.push({ name: "recent", times: 9, status: 401 });
+  w.calls.length = 0;
+  assert.equal((await w.run()).metadata.error_code, "http_401");
+  assert.equal(w.calls.filter(c => c === "recent").length, 2);
+});
+
+test("429: short wait retries, long wait and quota defer later runs", async () => {
+  const w = world();
+  w.plays = range(0, 2);
+  w.faults.push({ name: "recent", times: 1, status: 429, headers: { "retry-after": "3" } });
+  assert.equal((await w.run()).status, "completed");
+  assert.deepEqual(w.sleeps, [3000]);
+  w.faults.push({ name: "recent", times: 1, status: 429, headers: { "retry-after": "3600" } });
+  assert.equal((await w.run()).metadata.error_code, "rate_limited");
+  w.calls.length = 0;
+  assert.equal((await w.run()).reason, "rate_limited");
+  assert.ok(!w.calls.includes("recent"));
+  w.clock += 3600_000;
+  w.faults.push({ name: "recent", times: 1, status: 429, headers: { "retry-after": "2" }, body: { reason: "QUOTA_EXCEEDED" } });
+  assert.equal((await w.run()).metadata.error_code, "quota_exceeded");
+});
+
+test("5xx and network errors are retried and then reported without secrets", async () => {
+  const w = world();
+  w.plays = range(0, 2);
+  w.faults.push({ name: "recent", times: 2, status: 502 });
+  assert.equal((await w.run()).status, "completed");
+  w.faults.push({ name: "recent", times: 3, throw: true });
+  const r = await w.run();
+  assert.equal(r.metadata.error_code, "network");
+  assert.doesNotMatch(JSON.stringify([r, w.runs, w.state]), /s3cret|refresh-1|leaky/);
+});
+
+test("a hung request times out", async () => {
+  const w = world();
+  const hang = (url, init) => String(url).includes("api.spotify.com")
+    ? new Promise((_, reject) => { const t = setTimeout(() => {}, 1000); init.signal.addEventListener("abort", () => { clearTimeout(t); reject(init.signal.reason); }); })
+    : w.fetch(url, init);
+  const res = await handle(request(), env, { fetch: hang, now: () => w.clock, sleep: async () => {}, timeoutMs: 20 });
+  assert.equal((await res.json()).metadata.error_code, "network");
+});
+
+test("one rejected row does not lose the batch or move the cursor", async () => {
+  const w = world();
+  w.plays = range(0, 4);
+  w.plays[2].track.name = "poison";
+  const r = await w.run();
+  assert.deepEqual([r.status, r.inserted_count, r.metadata.failed, w.state.cursor], ["failed", 3, 1, undefined]);
+  w.plays[2].track.name = "fine";
+  assert.deepEqual([(await w.run()).inserted_count, w.events.length], [1, 4]);
+});
+
+test("database outage during insert keeps the cursor for the next run", async () => {
+  const w = world();
+  w.plays = range(0, 4);
+  w.faults.push({ name: "POST listening_events", times: 3, status: 503 });
+  assert.equal((await w.run()).status, "failed");
+  assert.equal(w.state.cursor, undefined);
+  assert.equal((await w.run()).inserted_count, 4);
+});
+
+test("a window of only skipped items still advances the cursor", async () => {
+  const w = world();
+  w.plays = [{ played_at: item(1).played_at, track: { type: "episode", uri: "spotify:episode:e" } }];
+  const r = await w.run();
+  assert.deepEqual([r.status, r.inserted_count, w.state.cursor], ["completed", 0, item(1).played_at]);
+});
