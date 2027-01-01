@@ -17,16 +17,35 @@ One branch from `main` containing the capture stack (#4–#10, #18) and the chec
 
 ## Remaining rollout order
 1. Create the Spotify Developer app and register the exact callback URI in `CAPTURE_POLLER.md`.
-2. Set `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `TOKEN_KEY`, and `POLL_SECRET` through Supabase Function Secrets.
-3. OAuth is completed; verify token decryption/refresh with a controlled capture-worker test before deployment.
-4. Complete CI for the production-synced OAuth source and capture worker, then deploy `veyra-capture` only after scheduler readiness.
-5. Enable and verify `pg_cron` and `pg_net`, including the effective background-worker timeout, then schedule every 10 minutes.
-6. Run beside Make for 48 hours and compare completeness, duplicates, late plays and failures.
-7. Switch off Make capture only after the comparison is clean.
+2. Configure `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `TOKEN_KEY`, and `POLL_SECRET`, plus the verified `SPOTIFY_OWNER_AUTH_USER_ID` and `SPOTIFY_ALLOWED_ACCOUNT_ID`.
+3. Apply the OAuth control-plane migration before deploying its updated OAuth and capture functions.
+4. Confirm the stored credential belongs to the allowlisted account and verify token refresh with a controlled capture-worker test without exposing token material.
+5. Complete CI for the production-synced source, then deploy only after scheduler readiness and separate approval.
+6. Enable and verify `pg_cron` and `pg_net`, including the effective background-worker timeout, then schedule every 10 minutes.
+7. Run beside Make for 48 hours and compare completeness, duplicates, late plays and failures.
+8. Switch off Make capture only after the comparison is clean.
 
-Rollback: unschedule `veyra-capture` and keep or re-enable Make. Do not remove the capture lease table during rollback; it is coordination state and does not affect the existing Make writer.
+Rollback: unschedule `veyra-capture` and keep or re-enable Make. Do not remove the capture lease table
+during rollback; it is coordination state and does not affect the existing Make writer. For the OAuth
+control-plane update, disable OAuth and capture rather than restoring pre-control-plane function code,
+which does not enforce the owner, lease, or credential-revision checks. Keep the additive migration and
+RPCs in place.
 
 ## Remaining operational checks
 - Verify worker-side decryption and refresh of the stored credential without exposing token material.
 - Configure a scheduler with a proven execution timeout and verify the actual schedule.
 - Existing Make capture remains active as the continuity path.
+
+## OAuth control-plane security update
+
+The OAuth handler now requires a Supabase-authenticated owner identity and a server-configured Spotify
+account allowlist. OAuth state binds the owner and credential revision; enrollment and refresh-token
+rotation use compare-and-swap database functions, and enrollment coordinates with capture through the
+capture lease. These source changes are not deployed. The additive migration
+`20270101170000_spotify_oauth_control_plane.sql` and the function updates must be tested and separately
+approved before rollout.
+
+Required function configuration now includes `SPOTIFY_OWNER_AUTH_USER_ID` and
+`SPOTIFY_ALLOWED_ACCOUNT_ID`. Existing deployment/OAuth status above is historical and does not establish
+that these new safeguards or settings are active. An owner-authenticated Veyra client flow is required;
+do not expose `/start` as an anonymous link.
